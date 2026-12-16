@@ -10,6 +10,12 @@
     700 16px 'Space Grotesk',
     sans-serif;
 }
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+}
 body,
 h1,
 h2,
@@ -26,6 +32,14 @@ main:before,
   inset: 0;
   width: 100%;
   height: 100%;
+}
+body {
+  min-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+main {
+  height: 100dvh;
 }
 canvas {
   z-index: -2;
@@ -393,7 +407,10 @@ aside p span {
 @media (max-aspect-ratio: 1/1) {
   header {
     gap: 7px;
-    padding-block: 2vh;
+    padding: max(2vh, env(safe-area-inset-top, 0px))
+      max(12px, env(safe-area-inset-right, 0px))
+      2vh
+      max(12px, env(safe-area-inset-left, 0px));
   }
   header button {
     padding: 8px;
@@ -599,11 +616,11 @@ main:before {
   }
   .driving footer {
     width: 100%;
-    height: 84px;
+    height: calc(84px + env(safe-area-inset-bottom, 0px));
     bottom: 0;
     border-radius: 0;
     border-width: 1px 0 0;
-    padding: 8px 12px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
     gap: 12px;
     background: #100f1c;
   }

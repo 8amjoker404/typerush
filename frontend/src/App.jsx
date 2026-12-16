@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { courses } from './data/courses'
 import { nextStory } from './data/stories'
 import { createWorld } from './game/motor'
-import { getScores, saveScore } from './api/scores'
+import { getScores, saveScore } from './game/scores'
 import { useViewport } from './hooks/useViewport'
 import Garage from './pages/Garage'
 import TrackSelect from './pages/TrackSelect'
@@ -281,9 +281,11 @@ export default function App() {
         wpm: Math.round((n * 12000) / Math.max(1000, elapsed)),
       }
       const start = g.start
-      saveScore(result).catch(() => {
+      try {
+        saveScore(result)
+      } catch {
         if (game.current.start === start) update({ unsaved: true })
-      })
+      }
     }
   }
   function audio() {
@@ -300,9 +302,11 @@ export default function App() {
   function leaders() {
     open('Leaderboard')
     list(null)
-    getScores()
-      .then(list)
-      .catch(() => list(false))
+    try {
+      list(getScores())
+    } catch {
+      list(false)
+    }
   }
   function customize(j) {
     localStorage.setItem('typerush.paint.' + car, j)

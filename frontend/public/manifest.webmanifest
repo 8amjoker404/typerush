@@ -1,0 +1,19 @@
+{
+  "name": "TypeRush Street Racing",
+  "short_name": "TypeRush",
+  "description": "Race through the streets with your typing speed.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#10101a",
+  "theme_color": "#10101a",
+  "icons": [
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
