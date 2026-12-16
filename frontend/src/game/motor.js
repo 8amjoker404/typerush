@@ -455,6 +455,7 @@ function run(canvas, state, marker, fleet, engine) {
       bots = snapshot.bots
       engine.current?.rev(velocity, boost > 0.45, id, index, distance)
     } else {
+      game.mistake = Math.max(0, (game.mistake || 0) - dt / 0.55)
       const motion = advance(
         distance,
         velocity,
@@ -463,6 +464,7 @@ function run(canvas, state, marker, fleet, engine) {
         dt,
         boost,
         game.drive,
+        game.mistake,
       )
       distance = motion.distance
       velocity = motion.velocity

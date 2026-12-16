@@ -343,7 +343,12 @@ function Game() {
       return
     if (g.mode === 'count') g.mode = 'race'
     if (c !== text[g.i])
-      return update({ bad: true, errors: g.errors + 1, streak: 0 })
+      return update({
+        bad: true,
+        errors: g.errors + 1,
+        streak: 0,
+        mistake: 1,
+      })
     const n = g.i + 1
     update({
       i: n,
