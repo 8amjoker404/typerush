@@ -939,15 +939,12 @@ h1,
 @keyframes garage-in {
   from {
     opacity: 0;
-    translate: -30px 0;
-    filter: blur(5px);
   }
 }
 @keyframes reveal {
   from {
     opacity: 0;
     scale: 1.045;
-    filter: blur(7px);
   }
 }
 @keyframes letterbox {
@@ -962,7 +959,7 @@ h1,
   .menu section {
     animation: garage-in 0.48s cubic-bezier(0.18, 0.7, 0.2, 1);
   }
-  .menu canvas,
+  .menu canvas[aria-label],
   aside {
     animation: reveal 0.55s ease-out;
   }
@@ -1009,7 +1006,7 @@ h1,
     linear-gradient(0deg, #02051230, transparent 56%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .menu[data-zone="0"]::after {
+  .menu[data-zone='0']::after {
     content: '';
     position: absolute;
     inset: 0;
@@ -1113,12 +1110,51 @@ h1,
 .valley::before {
   background-position: center bottom;
 }
-[data-zone="1"] .alpine,
-[data-zone="2"] .valley {
+[data-zone='1'] .alpine,
+[data-zone='2'] .valley {
   opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
   .vista {
     transition: opacity 280ms ease-out;
+  }
+}
+.modelName {
+  text-align: center;
+  display: grid;
+  gap: 4px;
+}
+.modelName small {
+  color: #c9cfe6;
+  font-size: clamp(9px, 1vw, 11px);
+  letter-spacing: 0.16em;
+}
+.paints button {
+  color: #08142a;
+  font-size: 20px;
+  position: relative;
+  overflow: hidden;
+}
+.paints button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    152deg,
+    #fff8,
+    transparent 38%,
+    #10092f38 75%,
+    #fffa
+  );
+}
+.paints button span {
+  z-index: 1;
+}
+@media (max-aspect-ratio: 1/1) {
+  .modelName {
+    gap: 0;
+  }
+  .modelName small {
+    font-size: 9px;
   }
 }

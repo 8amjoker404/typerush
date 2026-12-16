@@ -3,7 +3,8 @@ import { createWake } from './wake'
 import { weather, beacons } from './weather'
 import { atmosphere } from './atmosphere'
 import { roadway } from './roadway'
-import { vehicle, studio } from './vehicle'
+import { loadFleet } from './fleet'
+import { studio } from './vehicle'
 import { showroom } from './showroom'
 import { advance } from './motion.js'
 import * as T from 'three'
@@ -152,7 +153,14 @@ function terrain(scene, course, index) {
 function disposeTree(root) {
   root.traverse((o) => {
     o.geometry?.dispose()
-    o.material?.map?.dispose()
+    for (const texture of new Set([
+      o.material?.map,
+      o.material?.metalnessMap,
+      o.material?.roughnessMap,
+    ])) {
+      texture?.image?.close?.()
+      texture?.dispose()
+    }
     o.material?.dispose()
     if (o.isInstancedMesh) o.dispose()
   })
@@ -169,9 +177,41 @@ function buildCircuit(index, reduced) {
   return { root, index, sky, wake, lamps }
 }
 
-export function createWorld(canvas, state, marker) {
+export function createWorld(
+  canvas,
+  state,
+  marker,
+  onProgress,
+  onReady,
+  onFailure,
+) {
+  const controller = new AbortController()
+  let shutdown
+  loadFleet(state, batch, controller.signal, onProgress, disposeTree)
+    .then((fleet) => {
+      if (controller.signal.aborted) {
+        fleet.forEach(disposeTree)
+        return
+      }
+      shutdown = run(canvas, state, marker, fleet)
+      onReady()
+    })
+    .catch((error) => {
+      if (controller.signal.aborted) return
+      controller.abort()
+      console.error(error)
+      onFailure()
+    })
+  return () => {
+    controller.abort()
+    shutdown?.()
+  }
+}
+function run(canvas, state, marker, fleet) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4))
+  const maxRatio = Math.min(devicePixelRatio, 1.4)
+  renderer.setPixelRatio(maxRatio)
+  let pressure = 0
   const scene = new T.Scene(),
     cam = new T.PerspectiveCamera(55, 1, 0.08, 520)
   scene.fog = new T.FogExp2(0x4b344e, 0.006)
@@ -184,8 +224,8 @@ export function createWorld(canvas, state, marker) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const particles = weather(scene, reduced)
   let race
-  const display = showroom(canvas, scene, state, reduced)
-  const fleet = paints.map((_, i) => vehicle(i, batch))
+  const display = showroom(canvas, scene, state, reduced, batch)
+
   scene.add(...fleet)
   let selected,
     cars,
@@ -244,6 +284,23 @@ export function createWorld(canvas, state, marker) {
   function animate(now) {
     const dt = Math.min(0.5, Math.max(0, (now - last) / 1000))
     last = now
+    // Ignore isolated shader compilation stalls. Scale down only on sustained load.
+    if (dt > 0 && dt < 0.5) {
+      pressure = T.MathUtils.clamp(
+        pressure + (dt > 0.033 ? 1 : dt < 0.019 ? -1 : 0),
+        -150,
+        15,
+      )
+      if (pressure === 15 || pressure === -150) {
+        const ratio = T.MathUtils.clamp(
+          renderer.getPixelRatio() + (pressure > 0 ? -0.2 : 0.1),
+          0.75,
+          maxRatio,
+        )
+        if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio)
+        pressure = 0
+      }
+    }
     const { mode, target, bots, car: id, boostUntil, start } = state.current
     if (selected !== id) {
       selected = id
@@ -253,7 +310,7 @@ export function createWorld(canvas, state, marker) {
     const nitro = mode === 'race' && boostUntil > now - start
     boost = T.MathUtils.damp(boost, nitro ? 1 : 0, nitro ? 10 : 4, dt)
     const garage = mode === 'garage' || mode === 'load' || mode === 'map'
-    const index = garage ? state.current.zone ?? 0 : state.current.circuit
+    const index = garage ? (state.current.zone ?? 0) : state.current.circuit
     const course = courses[index]
     const { curve } = course
     if (!garage && race?.index !== index) {
@@ -299,6 +356,9 @@ export function createWorld(canvas, state, marker) {
     cars.forEach((car, j) => {
       car.visible = !garage || j === 0
       if (!car.visible) return
+      car.userData.tint.set(
+        paints[j ? (id + j) % fleet.length : state.current.paint],
+      )
       const t = j ? bots[j - 1] : distance
       if (j && (t > 1.04 || Math.abs(t - distance) > 0.24)) {
         car.visible = false
@@ -316,14 +376,14 @@ export function createWorld(canvas, state, marker) {
         )
       car.rotation.set(garage ? 0 : pitch, angle, 0, 'YXZ')
       for (const wheel of car.children)
-        if (wheel.isGroup)
+        if (wheel.isGroup && !wheel.userData.axles)
           wheel.rotation.x -=
             (j
               ? (t - (car.userData.lastT ?? t)) * course.length
-              : (distance - previous) * course.length) / 0.41
+              : (distance - previous) * course.length) / car.userData.radius
       car.userData.lastT = t
     })
-    display.update(now, dt, garage, cars[0], id)
+    const reveal = display.update(now, dt, garage, cars[0], id)
     const pos = cars[0].position
     particles(now, garage, distance, index)
     if (!garage) {
@@ -349,14 +409,8 @@ export function createWorld(canvas, state, marker) {
     }
     const mobile = cam.aspect <= 1
     if (garage) {
-      const k = mobile
-        ? 1.4 / cam.aspect
-        : Math.max(1.13, 2.03 / cam.aspect)
-      cam.position.set(
-        0,
-        0.64 + 0.92 * k,
-        6 * k,
-      )
+      const k = mobile ? 1.4 / cam.aspect : Math.max(1.13, 2.03 / cam.aspect)
+      cam.position.set(0, 0.64 + (0.72 + reveal * 0.35) * k, 6 * k)
       cam.lookAt(0, 0.61, 0)
       cam.setViewOffset(
         canvas.clientWidth,
@@ -366,7 +420,7 @@ export function createWorld(canvas, state, marker) {
         canvas.clientWidth,
         canvas.clientHeight,
       )
-      cam.fov = 42
+      cam.fov = 42 + 4 * reveal
     } else {
       cam.clearViewOffset()
       const behind = pose.f.clone().multiplyScalar(mobile ? -9 : -7.2)

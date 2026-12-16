@@ -5,6 +5,7 @@ export default function Race({
   view,
   course,
   car,
+  paint,
   marker,
   input,
   caret,
@@ -54,7 +55,12 @@ export default function Race({
         {fmt(ms)}
       </div>
       <div className="radar">
-        <Route course={course} positions={[actual, ...bots]} car={car} />
+        <Route
+          course={course}
+          positions={[actual, ...bots]}
+          car={car}
+          paint={paint}
+        />
         <small>{Math.floor(actual * 100)}%</small>
       </div>
       {(mode === 'count' || (mode === 'race' && ms < 820)) && (

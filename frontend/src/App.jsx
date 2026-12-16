@@ -32,10 +32,17 @@ const fresh = () => ({
   boostUntil: 0,
 })
 
+function readPaint(id) {
+  const value = Number(localStorage.getItem('typerush.paint.' + id) ?? id)
+  return Number.isInteger(value) && value >= 0 && value < 6 ? value : id
+}
 export default function App() {
   const [car, pick] = useState(Number(localStorage.car || 1)),
     [track, select] = useState(0),
     [level, setLevel] = useState(1)
+  const [paint, setPaint] = useState(() => readPaint(car))
+  const [loaded, setLoaded] = useState(0)
+  const [retry, setRetry] = useState(0)
   const [driver, name] = useState(localStorage.driver || 'Rookie'),
     [dialog, open] = useState(''),
     [scores, list] = useState(null),
@@ -57,7 +64,7 @@ export default function App() {
     input = useRef(),
     caret = useRef(),
     engine = useRef(),
-    game = useRef({ ...fresh(), car })
+    game = useRef({ ...fresh(), car, paint })
   const [view, draw] = useState(fresh)
   const course = courses[track]
   const [text, setText] = useState('')
@@ -102,7 +109,18 @@ export default function App() {
     }
   }
   useViewport()
-  useEffect(() => createWorld(canvas.current, game, marker), [])
+  useEffect(
+    () =>
+      createWorld(
+        canvas.current,
+        game,
+        marker,
+        setLoaded,
+        () => update({ mode: 'garage' }),
+        () => setLoaded(-1),
+      ),
+    [retry],
+  )
   useEffect(() => {
     game.current.zone = garage ? 0 : track
   }, [garage, track])
@@ -129,8 +147,6 @@ export default function App() {
     const panorama = new Image()
     panorama.src = '/horizons.png'
     panorama.decode().catch(() => {}) // CSS can still retry a failed preload.
-    const timer = setTimeout(() => update({ mode: 'garage' }), 1800)
-    return () => clearTimeout(timer)
   }, [])
   useEffect(() => {
     if (menu || done || mode === 'load') return
@@ -253,7 +269,14 @@ export default function App() {
       .then(list)
       .catch(() => list(false))
   }
+  function customize(j) {
+    localStorage.setItem('typerush.paint.' + car, j)
+    game.current.paint = j
+    setPaint(j)
+  }
   function choose(j) {
+    game.current.paint = readPaint(j)
+    setPaint(game.current.paint)
     game.current.car = j
     localStorage.car = j
     pick(j)
@@ -304,7 +327,18 @@ export default function App() {
         <div className="loading">
           <Logo />
           <div />
-          <small>Loading garage</small>
+          {loaded < 0 ? (
+            <button
+              onClick={() => {
+                setLoaded(0)
+                setRetry((n) => n + 1)
+              }}
+            >
+              Retry loading garage
+            </button>
+          ) : (
+            <small>Loading garage · {loaded} / 6</small>
+          )}
         </div>
       ) : (
         <>
@@ -327,7 +361,13 @@ export default function App() {
                 <small>03 Race</small>
               </nav>
               {garage ? (
-                <Garage car={car} choose={choose} go={go} />
+                <Garage
+                  paint={paint}
+                  customize={customize}
+                  car={car}
+                  choose={choose}
+                  go={go}
+                />
               ) : (
                 <TrackSelect
                   track={track}
@@ -340,6 +380,7 @@ export default function App() {
             </section>
           ) : (
             <Race
+              paint={paint}
               view={view}
               course={course}
               car={car}

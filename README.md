@@ -31,6 +31,8 @@ Open Career from the garage to race across three championships of three events e
 
 ## Racing
 
+Use the model arrows to switch vehicles and the swatches to choose a finish. Each vehicle remembers its own paint in this browser. See [vehicle sources and build instructions](frontend/public/cars/SOURCES.md).
+
 Drag left or right to spin the turntable through 360° at a fixed viewing angle. Double-click to reset. With the preview focused, use the arrow keys to rotate and Home to reset.
 
 Pick a car, course and opponent difficulty. After the countdown, type the highlighted character to accelerate. Retry errors in place. A streak covering 10% of the passage, rounded up to a whole character, activates two seconds of boost. Each track draws a new story at the start of each race and excludes the previous passage. Mistakes reset the charge. Boost increases acceleration and top speed while keeping the full passage required. Enable sound to hear the start lights and boost. Press Escape to return to the garage. The sound control toggles engine audio. Cars differ visually and use the same typing physics.

@@ -1,8 +1,7 @@
-import CarShape from '../components/CarShape'
 import Arrow from '../components/Arrow'
 import { cars } from '../data/courses'
 import { paints } from '../data/colors'
-export default function Garage({ car, choose, go }) {
+export default function Garage({ car, choose, go, paint, customize }) {
   return (
     <>
       <h2>
@@ -14,22 +13,46 @@ export default function Garage({ car, choose, go }) {
         <button aria-label="Previous car" onClick={() => choose((car + 5) % 6)}>
           <Arrow />
         </button>
-        <h3>{cars[car]}</h3>
+        <div className="modelName">
+          <h3>{cars[car]}</h3>
+          <small>
+            0{car + 1} / 06 ·{' '}
+            {
+              [
+                'Fastback',
+                'GT coupe',
+                'Roadster',
+                'Hypercar',
+                'Rally',
+                'Trophy truck',
+              ][car]
+            }
+          </small>
+        </div>
         <button aria-label="Next car" onClick={() => choose((car + 1) % 6)}>
           <Arrow />
         </button>
       </div>
-      <div className="paints">
+      <div className="paints" role="group" aria-label="Paint finish">
         {paints.map((p, j) => (
           <button
             key={p}
-            aria-label={cars[j]}
-            title={cars[j]}
-            aria-pressed={car === j}
+            aria-label={
+              [
+                'Solar yellow',
+                'Glacier blue',
+                'Crimson',
+                'Ultraviolet',
+                'Mint',
+                'Ember orange',
+              ][j]
+            }
+
+            aria-pressed={paint === j}
             style={{ background: p, '--paint': p }}
-            onClick={() => choose(j)}
+            onClick={() => customize(j)}
           >
-            <CarShape id={j} />
+            {paint === j && <span aria-hidden="true">✓</span>}
           </button>
         ))}
       </div>

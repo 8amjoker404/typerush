@@ -3,7 +3,7 @@ import * as T from 'three'
 import { paints } from '../data/colors'
 
 // Pointer capture keeps a drag alive even when it crosses a menu control.
-export function showroom(canvas, scene, state, reduced) {
+export function showroom(canvas, scene, state, reduced, batch) {
   const platform = new T.Group()
   scene.add(platform)
   const neon = new T.MeshBasicMaterial({ color: paints[0], side: T.DoubleSide })
@@ -28,17 +28,40 @@ export function showroom(canvas, scene, state, reduced) {
   // A stationary mirror can reuse its projection while the platform rotates.
   scene.add(mirror)
   const reflect = mirror.onBeforeRender
-  let reflectedAt = -Infinity
+  let reflectedAt = -Infinity,
+    skip = false
   mirror.onBeforeRender = function (...args) {
     const now = performance.now()
-    if (state.current.mode === 'map' && now - reflectedAt < 40) return
+    const interval = state.current.mode === 'map' ? 40 : 1000 / 30
+    if (skip || now - reflectedAt < interval) {
+      skip = false
+      return
+    }
+    skip = true
     reflectedAt = now
     reflect.apply(this, args)
   }
+  // Edge light bleeds onto the brushed plinth without a bloom pass.
+  const halo = new T.Mesh(
+    new T.RingGeometry(2.24, 2.76, 96),
+    new T.ShaderMaterial({
+      uniforms: { tint: { value: neon.color } },
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      vertexShader: `varying float radius;
+    void main(){radius=length(position.xy);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader: `uniform vec3 tint;varying float radius;
+    void main(){gl_FragColor=vec4(tint,0.62*exp(-abs(radius-2.65)*10.));}`,
+    }),
+  )
+  halo.rotation.x = -Math.PI / 2
+  halo.position.y = 0.032
+
   const base = new T.Mesh(
     new T.CylinderGeometry(2.8, 2.92, 0.23, 120),
     new T.MeshStandardMaterial({
-      color: 0x363646,
+      color: 0x575769,
       metalness: 0.84,
       roughness: 0.22,
     }),
@@ -65,6 +88,8 @@ export function showroom(canvas, scene, state, reduced) {
     band.position.y = -0.123
     platform.add(band)
   }
+  batch(platform, platform)
+  platform.add(halo)
   const light = new T.PointLight(0xffffff, 32, 8)
   platform.add(light)
   const events = new AbortController()
@@ -141,14 +166,16 @@ export function showroom(canvas, scene, state, reduced) {
     update(now, dt, active, car, id) {
       mirror.visible = platform.visible = active
       if (!active) return
+      if (state.current.mode === 'load') return 0
       if (id !== selected) {
         const first = selected === undefined
         selected = id
-        neon.color.set(paints[id])
+
         changed = now
         reset()
-        resumeAt = now + (first ? 400 : 1000)
+        resumeAt = now + (first ? 2400 : 1400)
       }
+      neon.color.lerp(car.userData.tint, reduced ? 1 : 1 - Math.exp(-10 * dt))
       if (pointer === null) {
         if (
           !reduced &&
@@ -166,8 +193,9 @@ export function showroom(canvas, scene, state, reduced) {
       car.rotation.y = Math.PI + 1.017 + angle
       car.position.y = 0.026
       platform.rotation.y = angle
-      light.position.set(1, 4, 4)
-      light.intensity = 9 + enter * 55
+      light.position.set(reduced ? 1 : Math.sin(now * 0.00075) * 3, 4, 4)
+      light.intensity = 9 + enter * 23
+      return enter
     },
   }
 }

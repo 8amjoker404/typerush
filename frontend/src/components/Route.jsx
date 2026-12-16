@@ -1,5 +1,5 @@
 import { paints } from '../data/colors'
-export default function Route({ course, positions = [0], car = 0 }) {
+export default function Route({ course, positions = [0], car = 0, paint }) {
   return (
     <svg className="map" viewBox={course.view}>
       <polyline
@@ -23,7 +23,7 @@ export default function Route({ course, positions = [0], car = 0 }) {
               cx={cx}
               cy={cy}
               r={j ? 13 : 20}
-              fill={j ? paints[(car + j) % 6] : '#ceff37'}
+              fill={j ? paints[(car + j) % 6] : (paints[paint] ?? '#ceff37')}
               stroke="#14131c"
               strokeWidth="5"
             />
