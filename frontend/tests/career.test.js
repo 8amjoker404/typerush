@@ -56,3 +56,25 @@ test('rivals finish each track at different times and always progress forward', 
     assert.ok(old.every((pos) => pos > 1))
   }
 })
+
+test('rivals react after GO and accelerate from rest across tracks and difficulties', () => {
+  for (const course of courses) {
+    for (const difficulty of [0, 1, 2]) {
+      for (const length of [80, 120, 150]) {
+        const plan = racePlan(course, difficulty, length, 0.5)
+        assert.deepEqual(plan(-1000), [0, 0, 0])
+        assert.deepEqual(plan(300), [0, 0, 0])
+        assert.equal(plan(380).filter((position) => position > 0).length, 1)
+        for (let j = 0; j < 3; j++) {
+          const metres = (ms) => plan(ms)[j] * course.length
+          assert.ok(metres(500) < 0.2)
+          assert.ok(metres(1000) > 0 && metres(1000) < 2.2)
+          const first = metres(1000) - metres(500)
+          const second = metres(1500) - metres(1000)
+          const third = metres(2000) - metres(1500)
+          assert.ok(first < second && second < third)
+        }
+      }
+    }
+  }
+})

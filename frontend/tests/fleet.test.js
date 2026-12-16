@@ -24,7 +24,18 @@ async function readShell(id, folder = '') {
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     '',
   )
-  return gltf.scene.children[0]
+  const shell = gltf.scene.children[0]
+  for (const mesh of shell.children) {
+    const normals = mesh.geometry.getAttribute('normal')
+    const n = new Vector3()
+    for (let i = 0; i < normals.count; i++) {
+      assert.ok(
+        Math.abs(n.fromBufferAttribute(normals, i).lengthSq() - 1) < 0.001,
+        'Invalid normal on ' + shell.name,
+      )
+    }
+  }
+  return shell
 }
 
 test('every garage vehicle has a distinct silhouette and four grounded wheels', async () => {

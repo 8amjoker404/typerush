@@ -17,7 +17,17 @@ vec3 panorama(vec3 direction){
 `
 
 export function atmosphere(scene, index, asphalt, road, course, reduced) {
-  const atlas = new T.TextureLoader().load('/horizons.png')
+  let status = 'loading'
+  const atlas = new T.TextureLoader().load(
+    '/horizons.png',
+    () => {
+      status = 'ready'
+    },
+    undefined,
+    () => {
+      status = 'failed'
+    },
+  )
   atlas.colorSpace = T.SRGBColorSpace
   atlas.generateMipmaps = false
   atlas.minFilter = T.LinearFilter
@@ -111,6 +121,9 @@ export function atmosphere(scene, index, asphalt, road, course, reduced) {
   scene.add(key, fill)
   return {
     dome,
+    get status() {
+      return status
+    },
     update(now, active, pos, pose, distance, boost) {
       const t = reduced ? 0 : now * 0.001
       common.time.value = t

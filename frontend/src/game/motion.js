@@ -10,20 +10,32 @@ export function advance(
   drive = 0,
 ) {
   const finish = target === 1
-  const frequency = 2.15 * (1 + 0.08 * drive) + 1.65 * boost
+  const response = 2.15 * (1 + 0.08 * drive) + 1.85 * boost
   const limit = 110 + 26 * boost
-  const gap = Math.max(0, (target - distance) * length)
-  // Keep rolling through the finish gate instead of braking in front of it.
-  const remaining = gap + (finish ? 15 : 0)
-  const decay = Math.exp(-frequency * dt)
-  const slope = frequency * remaining - velocity
-  const travel = remaining - (remaining + slope * dt) * decay
-  const next = Math.min(limit, (velocity + frequency * slope * dt) * decay)
-  if (travel >= gap && gap <= limit * dt)
-    return { distance: target, velocity: 0 }
+  const thrust = (30 + drive * 3) * (1 + 1.5 * boost)
+  let gap = Math.max(0, (target - distance) * length)
+  // Small substeps keep acceleration limits stable across frame rates.
+  while (dt > 1e-9 && gap > 0) {
+    const step = Math.min(dt, 1 / 120)
+    dt -= step
+    const remaining = gap + (finish ? 15 : 0)
+    // As the stored distance runs out, ease off without a sudden stop.
+    const frequency = Math.max(response, velocity / remaining)
+    const decay = Math.exp(-frequency * step)
+    const slope = frequency * remaining - velocity
+    const next = Math.min(
+      limit,
+      velocity + thrust * step,
+      (velocity + frequency * slope * step) * decay,
+    )
+    const travel = (velocity + next) * 0.5 * step
+    if (travel >= gap) return { distance: target, velocity: 0 }
+    velocity = next
+    gap -= travel
+  }
   return {
-    distance: distance + Math.min(travel, limit * dt) / length,
-    velocity: next,
+    distance: Math.max(distance, target - gap / length),
+    velocity: gap > 0 ? velocity : 0,
   }
 }
 

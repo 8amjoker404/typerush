@@ -1,4 +1,3 @@
-import { Reflector } from 'three/addons/objects/Reflector.js'
 import * as T from 'three'
 import { paints } from '../data/colors'
 
@@ -16,82 +15,39 @@ export function showroom(canvas, scene, state, reduced, batch) {
     band.position.y = y
     platform.add(band)
   }
-  const mirror = new Reflector(new T.CircleGeometry(2.76, 96), {
-    color: 0x212536,
-    textureWidth: canvas.clientWidth < 650 ? 384 : 640,
-    textureHeight: canvas.clientWidth < 650 ? 256 : 384,
-    multisample: 0,
-    clipBias: 0.002,
-  })
-  mirror.rotation.x = -Math.PI / 2
-  mirror.position.y = 0.024
-  // A stationary mirror can reuse its projection while the platform rotates.
-  scene.add(mirror)
-  const reflect = mirror.onBeforeRender
-  let reflectedAt = -Infinity,
-    skip = false
-  mirror.onBeforeRender = function (...args) {
-    const now = performance.now()
-    const interval = state.current.mode === 'map' ? 40 : 1000 / 30
-    if (skip || now - reflectedAt < interval) {
-      skip = false
-      return
-    }
-    skip = true
-    reflectedAt = now
-    reflect.apply(this, args)
-  }
-  // Edge light bleeds onto the brushed plinth without a bloom pass.
-  const halo = new T.Mesh(
-    new T.RingGeometry(2.24, 2.76, 96),
-    new T.ShaderMaterial({
-      uniforms: { tint: { value: neon.color } },
-      transparent: true,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-      vertexShader: `varying float radius;
-    void main(){radius=length(position.xy);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `uniform vec3 tint;varying float radius;
-    void main(){gl_FragColor=vec4(tint,0.62*exp(-abs(radius-2.65)*10.));}`,
-    }),
-  )
-  halo.rotation.x = -Math.PI / 2
-  halo.position.y = 0.032
-
-  const base = new T.Mesh(
-    new T.CylinderGeometry(2.8, 2.92, 0.23, 120),
+  // One satin deck and a narrow anodized bevel. No second scene pass.
+  const deck = new T.Mesh(
+    new T.CylinderGeometry(2.75, 2.79, 0.084, 128),
     new T.MeshStandardMaterial({
-      color: 0x575769,
-      metalness: 0.84,
-      roughness: 0.22,
+      color: 0x44444e,
+      metalness: 0.61,
+      roughness: 0.57,
     }),
   )
-  base.position.y = -0.095
-  platform.add(base)
-  ring(2.627, 2.675, 0.03, neon)
-  ring(2.64, 2.656, 0.031, new T.MeshBasicMaterial({ color: 0xeeffff }))
-  ring(2.713, 2.723, 0.028, neon)
-  for (let i = 0; i < 14; i++) {
-    const band = new T.Mesh(
-      new T.CylinderGeometry(
-        2.883,
-        2.902,
-        0.038,
-        12,
-        1,
-        true,
-        (i * Math.PI) / 7,
-        0.194,
-      ),
-      neon,
-    )
-    band.position.y = -0.123
-    platform.add(band)
-  }
+  deck.position.y = -0.018
+  platform.add(deck)
+  ring(2.58, 2.59, 0.025, new T.MeshBasicMaterial({ color: 0x191b24 }))
+  ring(2.655, 2.672, 0.026, neon)
+  ring(
+    2.722,
+    2.748,
+    0.025,
+    new T.MeshStandardMaterial({
+      color: 0x777579,
+      roughness: 0.43,
+      metalness: 0.77,
+    }),
+  )
+  const skirt = new T.Mesh(
+    new T.CylinderGeometry(2.74, 2.718, 0.045, 128),
+    new T.MeshStandardMaterial({ color: 0x16151b, roughness: 0.68 }),
+  )
+  skirt.position.y = -0.082
+  platform.add(skirt)
+  for (let i = 0; i < 12; i++)
+    ring(2.604, 2.631, 0.026, neon, (i * Math.PI) / 6, 0.043)
   batch(platform, platform)
-  platform.add(halo)
-  const light = new T.PointLight(0xffffff, 32, 8)
-  platform.add(light)
+  const angles = [0.838, 0.885, 0.805, 0.948, 0.779, 0.863]
   const events = new AbortController()
   const listen = (name, fn) =>
     canvas.addEventListener(name, fn, { signal: events.signal })
@@ -161,10 +117,9 @@ export function showroom(canvas, scene, state, reduced, batch) {
   return {
     dispose() {
       events.abort()
-      mirror.dispose()
     },
     update(now, dt, active, car, id) {
-      mirror.visible = platform.visible = active
+      platform.visible = active
       if (!active) return
       if (state.current.mode === 'load') return 0
       if (id !== selected) {
@@ -190,11 +145,10 @@ export function showroom(canvas, scene, state, reduced, batch) {
       angle = T.MathUtils.damp(angle, yaw, pointer === null ? 9 : 27, dt)
       const enter = reduced ? 0 : Math.exp(-(now - changed) / 190)
 
-      car.rotation.y = Math.PI + 1.017 + angle
+      car.rotation.y = Math.PI + angles[id] + angle
       car.position.y = 0.026
       platform.rotation.y = angle
-      light.position.set(reduced ? 1 : Math.sin(now * 0.00075) * 3, 4, 4)
-      light.intensity = 9 + enter * 23
+
       return enter
     },
   }

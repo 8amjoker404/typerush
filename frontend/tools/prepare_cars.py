@@ -68,7 +68,11 @@ import sys
 
 def pack(i, target, resolution):
     v, n, t, f, m = source(i)
-    v[:, 0] *= [1.06, 0.78, 1, 1, 0.94, 1][i]
+    v[:, 0] *= [1.06, 0.765, 1, 1, 0.922, 1][i]
+    # Keep sill height and suspension travel while lowering tall greenhouses.
+    v[:, 1] -= (
+        np.maximum(v[:, 1] - 0.96, 0) * [0.015, 0.105, 0.022, 0.04, 0.093, 0.043][i]
+    )
     f = f.astype(int)
     # Weld UV seams for smoothing, then restore the original UV splits.
     pos, idx = np.unique(np.round(v, 5), axis=0, return_inverse=True)
@@ -77,14 +81,23 @@ def pack(i, target, resolution):
     w = sparse.csr_matrix((np.ones(len(links)), links.T), shape=(len(pos), len(pos)))
     w = w + w.T
     w = sparse.diags(1 / np.maximum(1, w.sum(1).A1)) @ w
-    for factor in [0.42, -0.43, 0.42, -0.43]:
+    # Alternating shrink/expand passes remove small reconstruction ripples.
+    for factor in [0.49, -0.51] * [4, 6, 4, 5, 4, 4][i]:
         pos += factor * (w @ pos - pos)
     v = pos[idx]
     normal = np.zeros_like(pos)
     a, b, c = v[f].transpose(1, 0, 2)
     for j in range(3):
         np.add.at(normal, idx[f[:, j]], np.cross(b - a, c - a))
-    normal = normal + 0.65 * (w @ normal)
+    # Bilateral normal filtering across welded UV splits, retaining hard creases.
+    normal /= np.maximum(1e-9, np.linalg.norm(normal, axis=1)[:, None])
+    adjacency = w.tocoo()
+    similarity = np.sum(normal[adjacency.row] * normal[adjacency.col], axis=1)
+    adjacency.data *= np.clip((similarity - 0.62) / 0.38, 0, 1) ** 2
+    neighbors = adjacency.tocsr()
+    for _ in range(3):
+        normal += neighbors @ normal
+        normal /= np.maximum(1e-9, np.linalg.norm(normal, axis=1)[:, None])
     normal = normal[idx]
     normal /= np.maximum(1e-7, np.linalg.norm(normal, axis=1)[:, None])
     x, y, z = v[f].mean(1).T
@@ -92,14 +105,14 @@ def pack(i, target, resolution):
     rear, front, r = wheels[i]
     r *= 0.012
     axles = [(210 - front) * 0.012, (210 - rear) * 0.012]
-    width = [0.93, 1.04, 0.95, 1.01, 1.02, 1.035][i]
-    keep = np.ones(len(f), bool)
+    width = [0.927, 1.016, 0.95, 1.01, 1.004, 1.035][i]
+    # Keep the open lower edge of each wheel well. Clip the arch at
+    # sub-triangle precision so the cut is smooth even across long triangles.
+    arch = np.ones(len(v))
     for axle in axles:
-        dist = np.hypot(z - axle, y - r)
-        keep &= ~(
-            (x > width - 0.345)
-            & ((dist < r * 0.987) | ((y < r * 0.91) & (abs(z - axle) < r * 0.96)))
-        )
+        clearance = np.hypot(v[:, 2] - axle, np.maximum(0, v[:, 1] - r)) - r * 1.026
+        arch = np.minimum(arch, np.maximum(clearance, width - 0.345 - abs(v[:, 0])))
+    keep = np.ones(len(f), bool)
     # Delimit the window openings by tint and cabin envelope.
     image = np.asarray(m[0].resize((1024, 1024)).convert("RGB")).astype(float)
 
@@ -119,11 +132,11 @@ def pack(i, target, resolution):
     # Positive distances are glass. Interpolate normals and UVs at every cut.
     floor, roof, hood, back, side = [
         (0.982, 1.305, -0.88, 1.48, 0.595),
-        (1.014, 1.312, -1.145, 1.43, 0.617),
+        (1.003, 1.278, -1.145, 1.43, 0.617),
         (1, 1.45, -0.49, 0.26, 0.51),
         (0.8, 1.08, -1.12, 1.09, 0.405),
-        (1.195, 1.767, -1.255, 2.13, 0.648),
-        (1.475, 1.86, -1.062, 0.55, 0.611),
+        (1.174, 1.695, -1.255, 2.13, 0.648),
+        (1.45, 1.83, -1.062, 0.55, 0.611),
     ][i]
     if i == 2:
         keep &= ~((y > 0.825) & (z > -0.18) & (z < 0.83) & (x < 0.59))
@@ -143,14 +156,12 @@ def pack(i, target, resolution):
     if i == 2:
         sdf = np.minimum.reduce([Y - 1.065, -Z, Z + 0.53, 0.68 - X])
     f = f[keep]
-    verts = np.column_stack([v, normal, t])
-    extra = []
-    result = []
-    for sign in [-1, 1]:
-        values = sign * sdf
-        flags = values[f] >= 0
-        triangles = f[flags.all(1)].tolist()
-        for face in f[flags.any(1) & ~flags.all(1)]:
+
+    def clip(verts, faces, values):
+        extra = []
+        flags = values[faces] >= 0
+        triangles = faces[flags.all(1)].tolist()
+        for face in faces[flags.any(1) & ~flags.all(1)]:
             poly = []
             for a, b in zip(face, np.roll(face, -1)):
                 if values[a] >= 0:
@@ -161,8 +172,13 @@ def pack(i, target, resolution):
                     extra.append(verts[a] + delta * (verts[b] - verts[a]))
             for k in range(2, len(poly)):
                 triangles.append([poly[0], poly[k - 1], poly[k]])
-        result.append(np.array(triangles))
-    verts = np.vstack([verts, extra])
+        return np.vstack([verts, extra]), np.array(triangles)
+
+    verts, f = clip(np.column_stack([v, normal, t, sdf]), f, arch)
+    verts, body = clip(verts, f, -verts[:, -1])
+    verts, glass = clip(verts, f, verts[:, -1])
+    result = [body, glass]
+    verts = verts[:, :8]
     v, normal, t = verts[:, :3], verts[:, 3:6], verts[:, 6:]
     normal /= np.maximum(1e-7, np.linalg.norm(normal, axis=1)[:, None])
     # Store a paint mask in the unused red channel of metallic-roughness.

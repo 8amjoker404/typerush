@@ -13,22 +13,7 @@ export default function Garage({ car, choose, go, paint, customize }) {
         <button aria-label="Previous car" onClick={() => choose((car + 5) % 6)}>
           <Arrow />
         </button>
-        <div className="modelName">
-          <h3>{cars[car]}</h3>
-          <small>
-            0{car + 1} / 06 ·{' '}
-            {
-              [
-                'Fastback',
-                'GT coupe',
-                'Roadster',
-                'Hypercar',
-                'Rally',
-                'Trophy truck',
-              ][car]
-            }
-          </small>
-        </div>
+        <h3>{cars[car]}</h3>
         <button aria-label="Next car" onClick={() => choose((car + 1) % 6)}>
           <Arrow />
         </button>
@@ -47,7 +32,6 @@ export default function Garage({ car, choose, go, paint, customize }) {
                 'Ember orange',
               ][j]
             }
-
             aria-pressed={paint === j}
             style={{ background: p, '--paint': p }}
             onClick={() => customize(j)}

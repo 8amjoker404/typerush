@@ -1,3 +1,5 @@
+import { settle, suspension, racingLine } from './handling.js'
+import { finishField, finishTape } from './replay.js'
 import { scenery } from './scenery'
 import { createWake } from './wake'
 import { weather, beacons } from './weather'
@@ -61,7 +63,7 @@ function batch(source, parent) {
     parts.forEach((g) => g.dispose())
   }
 }
-function terrain(scene, course, index) {
+function* terrain(scene, course, index) {
   const { curve, length, accent } = course
   const stripe = material(0xf3ebff, false),
     rim = material(accent, false),
@@ -69,7 +71,9 @@ function terrain(scene, course, index) {
   const city = new T.Group()
   let seed = 125
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  yield 1
   const surface = roadway(scene, course, index, frame, random)
+  yield 2
   const ice = material(index === 0 ? 0x39cfff : 0xffcf78, false)
   const steel = material(0x111629)
   const arch = material(
@@ -145,9 +149,12 @@ function terrain(scene, course, index) {
       }
     }
   }
+  yield 2
   // Batch the static scenery by material.
   batch(city, scene)
+  yield 2
   scenery(scene, course, index, frame, random)
+  yield 3
   return surface
 }
 function disposeTree(root) {
@@ -167,10 +174,9 @@ function disposeTree(root) {
 }
 
 // Only the circuit changes between races. Keep the renderer and fleet alive.
-function buildCircuit(index, reduced) {
-  const root = new T.Group()
+function* buildCircuit(root, index, reduced) {
   const course = courses[index]
-  const { asphalt, pavement } = terrain(root, course, index)
+  const { asphalt, pavement } = yield* terrain(root, course, index)
   const sky = atmosphere(root, index, asphalt, pavement, course, reduced)
   const wake = createWake(root, index, reduced)
   const lamps = beacons(root, course, frame, reduced)
@@ -215,21 +221,46 @@ function run(canvas, state, marker, fleet) {
   const scene = new T.Scene(),
     cam = new T.PerspectiveCamera(55, 1, 0.08, 520)
   scene.fog = new T.FogExp2(0x4b344e, 0.006)
-  scene.add(new T.HemisphereLight(0xfff5ff, 0x987bff, 1.65))
+  scene.add(new T.HemisphereLight(0xe1eaff, 0x947f79, 1.49))
   const sun = new T.DirectionalLight(0xffedd3, 2.25)
-  sun.position.set(6, 9, -5)
+  sun.position.set(5, 4, -6)
   scene.add(sun)
+  const fill = new T.DirectionalLight(0xdce7ff, 0.64)
+  fill.position.set(-5, 4, 6)
+  scene.add(fill)
   const environment = studio()
   scene.environment = environment
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const particles = weather(scene, reduced)
-  let race
+  let race, pending, fence
+  const gl = renderer.getContext()
+  function cancelBuild() {
+    if (pending) {
+      pending.work.return()
+      disposeTree(pending.root)
+      pending = null
+    }
+    if (fence) {
+      gl.deleteSync(fence)
+      fence = null
+    }
+  }
+  function releaseCircuit() {
+    if (!race) return
+    scene.remove(race.root)
+    disposeTree(race.root)
+    race.sky.dispose()
+    race = null
+  }
   const display = showroom(canvas, scene, state, reduced, batch)
 
   scene.add(...fleet)
   let selected,
     cars,
     boost = 0
+  const tape = finishTape()
+  let arrivals, podiumStart
+  const chassis = Array.from({ length: 4 }, suspension)
   const exhaust = new T.Group()
   scene.add(exhaust)
   const glow = new T.MeshBasicMaterial({
@@ -282,6 +313,7 @@ function run(canvas, state, marker, fleet) {
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   function animate(now) {
+    raf = requestAnimationFrame(animate)
     const dt = Math.min(0.5, Math.max(0, (now - last) / 1000))
     last = now
     // Ignore isolated shader compilation stalls. Scale down only on sustained load.
@@ -301,7 +333,12 @@ function run(canvas, state, marker, fleet) {
         pressure = 0
       }
     }
-    const { mode, target, bots, car: id, boostUntil, start } = state.current
+    const { mode, target, car: id, boostUntil, start } = state.current
+    const podium = mode === 'finish'
+    const replay = mode === 'replay'
+    const phase = replay ? state.current.playback.phase : 0
+    if (replay) arrivals = null
+    let bots = state.current.bots
     if (selected !== id) {
       selected = id
       fleet.forEach((car) => (car.visible = false))
@@ -313,44 +350,117 @@ function run(canvas, state, marker, fleet) {
     const index = garage ? (state.current.zone ?? 0) : state.current.circuit
     const course = courses[index]
     const { curve } = course
-    if (!garage && race?.index !== index) {
-      if (race) {
-        scene.remove(race.root)
-        disposeTree(race.root)
-        race.sky.dispose()
+    const preparing = mode === 'prepare'
+    const game = state.current
+    // Give the browser a paint between CPU-heavy parts of track construction.
+    if (!preparing) cancelBuild()
+    if (preparing) {
+      if (game.stage < 0 || game.stage === 6) return
+      if (game.stage === 0) {
+        tape.reset()
+        arrivals = null
+        chassis.forEach((body, i) => {
+          Object.assign(body, suspension())
+          cars[i].userData.lastT = 0
+          cars[i].userData.speed = 0
+        })
+        cancelBuild()
+        if (race?.index !== index || race?.sky.status === 'failed')
+          releaseCircuit()
+        game.stage = 1
+        return
       }
-      race = buildCircuit(index, reduced)
-      scene.add(race.root)
-      scene.fog.color.setHex([0x4b344e, 0x9bb9ca, 0xae6039][index])
-      origin = frame(curve, 0)
-      finish.position.copy(origin.p)
-      finish.rotation.y = origin.angle
-      // Give the driver the full countdown after preparing a new circuit.
-      state.current.start = performance.now() + 3000
+      if (!race) {
+        if (!pending) {
+          const root = new T.Group()
+          pending = { root, work: buildCircuit(root, index, reduced) }
+        }
+        try {
+          const step = pending.work.next()
+          if (!step.done) {
+            game.stage = step.value
+            return
+          }
+          race = step.value
+          pending = null
+          scene.add(race.root)
+          scene.fog.color.setHex([0x4b344e, 0x9bb9ca, 0xae6039][index])
+          origin = frame(curve, 0)
+          finish.position.copy(origin.p)
+          finish.rotation.y = origin.angle
+        } catch (error) {
+          console.error(error)
+          cancelBuild()
+          game.stage = -1
+          return
+        }
+      }
+      if (race.sky.status === 'failed') {
+        game.stage = -1
+        return
+      }
+      if (race.sky.status !== 'ready') {
+        game.stage = 3
+        return
+      }
+      if (fence) {
+        const status = gl.clientWaitSync(fence, 0, 0)
+        if (status === gl.TIMEOUT_EXPIRED) return
+        gl.deleteSync(fence)
+        fence = null
+        if (status === gl.WAIT_FAILED) {
+          game.stage = -1
+          return
+        }
+        if (game.stage === 5) {
+          game.stage = 6
+          return
+        }
+      }
+      game.stage = game.stage < 4 ? 4 : 5
     }
     if (race) race.root.visible = !garage
-    sun.color.setHex(garage ? [0xffedd3, 0xc6e6ff, 0xffbd81][index] : 0xffedd3)
+    sun.color.setHex(garage ? [0xffbf8b, 0xd5edff, 0xffbc82][index] : 0xffedd3)
     scene.fog.density = garage ? 0 : 0.0068
-    if (garage || mode === 'count') {
+    if (garage || preparing || mode === 'count') {
       distance = 0
       velocity = 0
       cameraSpeed = 0
       boost = 0
     }
-    const previous = distance
-    const motion = advance(
-      distance,
-      velocity,
-      target,
-      course.length,
-      dt,
-      boost,
-      state.current.drive,
-    )
-    distance = motion.distance
-    velocity = motion.velocity
-    state.current.actual = distance
-    state.current.speed = velocity
+    const snapshot = replay ? tape.sample(phase) : null
+    if (podium) {
+      if (!arrivals) {
+        arrivals = finishField(game.bots, course.length)
+        podiumStart = now
+      }
+      const seconds = reduced ? 0 : Math.min(9, (now - podiumStart) / 1000)
+      bots = arrivals(seconds)
+      distance = 1 + (seconds * 20) / course.length
+      velocity = 20
+      boost = 0
+    } else if (snapshot) {
+      distance = snapshot.distance
+      velocity = snapshot.speed
+      boost = snapshot.boost
+      bots = snapshot.bots
+    } else {
+      const motion = advance(
+        distance,
+        velocity,
+        target,
+        course.length,
+        dt,
+        boost,
+        game.drive,
+      )
+      distance = motion.distance
+      velocity = motion.velocity
+      game.actual = distance
+      game.speed = velocity
+      if (mode === 'race' || mode === 'coast')
+        tape.record(now, distance, velocity, boost, bots)
+    }
     finish.visible = distance > 0.78
     const pose = frame(curve, distance)
     cars.forEach((car, j) => {
@@ -360,27 +470,48 @@ function run(canvas, state, marker, fleet) {
         paints[j ? (id + j) % fleet.length : state.current.paint],
       )
       const t = j ? bots[j - 1] : distance
+      if (podium && (t - 1) * course.length > 24) {
+        car.visible = false
+        return
+      }
       if (j && (t > 1.04 || Math.abs(t - distance) > 0.24)) {
         car.visible = false
         return
       }
       const { p, right, angle, pitch } = frame(curve, t)
-      const line = j
-        ? Math.sin(t * 31 + j * 2) * 0.49 + Math.sin(t * 12) * 0.23
-        : 0
-      car.position
-        .copy(p)
-        .addScaledVector(
-          right,
-          garage ? 0 : [-2, 2, -6, 6][j] + line * Math.min(1, t * 14),
-        )
-      car.rotation.set(garage ? 0 : pitch, angle, 0, 'YXZ')
+      const lane = garage
+        ? 0
+        : racingLine(j, t * course.length, distance * course.length)
+      const travel = (t - (car.userData.lastT ?? t)) * course.length
+      const sideTravel = lane - (car.userData.lane ?? lane)
+      const steer =
+        j && travel > 0.01 && travel < 12
+          ? T.MathUtils.clamp(-Math.atan2(sideTravel, travel), -0.105, 0.105)
+          : 0
+      car.userData.lane = lane
+      car.position.copy(p).addScaledVector(right, lane)
+      car.rotation.set(garage ? 0 : pitch, angle + steer, 0, 'YXZ')
+      const body = car.userData.body
+      const rolling = mode === 'race' || mode === 'coast' || replay || podium
+      const speed = j
+        ? Math.min(110, Math.max(0, travel / Math.max(dt, 0.001)))
+        : velocity
+      const accel =
+        (speed - (car.userData.speed ?? speed)) / Math.max(dt, 0.001)
+      car.userData.speed = speed
+      if (rolling && !reduced) {
+        const ahead = frame(curve, t + 4 / course.length)
+        const bend = Math.sin(angle - ahead.angle) / 4
+        const crest = (ahead.pitch - pitch) / 4
+        const ride = settle(chassis[j], speed, accel, bend, crest, dt)
+        body.rotation.set(ride.pitch, 0, ride.roll)
+        body.position.y = ride.lift
+      } else {
+        body.rotation.set(0, 0, 0)
+        body.position.y = 0
+      }
       for (const wheel of car.children)
-        if (wheel.isGroup && !wheel.userData.axles)
-          wheel.rotation.x -=
-            (j
-              ? (t - (car.userData.lastT ?? t)) * course.length
-              : (distance - previous) * course.length) / car.userData.radius
+        if (wheel.isGroup) wheel.rotation.x -= travel / car.userData.radius
       car.userData.lastT = t
     })
     const reveal = display.update(now, dt, garage, cars[0], id)
@@ -388,30 +519,47 @@ function run(canvas, state, marker, fleet) {
     particles(now, garage, distance, index)
     if (!garage) {
       race.lamps(now)
-      race.wake(cars, Math.min(0.05, dt), mode, boost)
+      race.wake(
+        cars,
+        Math.min(0.05, dt),
+        replay || (preparing && game.stage === 4) ? 'race' : mode,
+        boost,
+      )
       race.sky.update(now, true, pos, pose, distance, boost)
     }
+    fill.intensity = garage ? 0.64 : 0.16
     sun.intensity = garage
-      ? 1.8
+      ? 1.63
       : distance > 0.44 && distance < 0.56
         ? 0.24
         : index === 0
           ? 0.72
           : 1.9
-    scene.environmentIntensity = garage ? 0.92 : index === 0 ? 0.44 : 0.72
-    exhaust.visible = boost > 0.03
+    scene.environmentIntensity = garage ? 0.52 : index === 0 ? 0.36 : 0.46
+    exhaust.visible = boost > 0.03 || (preparing && game.stage === 4)
     if (exhaust.visible) {
-      exhaust.position.copy(pos).addScaledVector(pose.f, -2.3)
-      exhaust.position.y += 0.29
-      exhaust.rotation.y = pose.angle
-      exhaust.scale.z = boost * (reduced ? 1 : 1 + 0.12 * Math.sin(now * 0.045))
-      flare.intensity = boost * 12
+      const body = cars[0].userData.body
+      exhaust.quaternion.copy(cars[0].quaternion).multiply(body.quaternion)
+      exhaust.position
+        .set(0, [0.39, 0.39, 0.427, 0.277, 0.435, 0.74][id], 2.32)
+        .applyQuaternion(exhaust.quaternion)
+        .add(pos)
+      exhaust.position.y += body.position.y
+      for (const jet of exhaust.children)
+        if (jet.isMesh)
+          jet.position.x =
+            Math.sign(jet.position.x) *
+            [0.661, 0.64, 0.542, 0.324, 0.689, 0.731][id]
+      exhaust.scale.z =
+        boost * (reduced ? 0.75 : 1.27 + 0.19 * Math.sin(now * 0.045))
+      flare.intensity = boost * 21
     }
     const mobile = cam.aspect <= 1
     if (garage) {
       const k = mobile ? 1.4 / cam.aspect : Math.max(1.13, 2.03 / cam.aspect)
-      cam.position.set(0, 0.64 + (0.72 + reveal * 0.35) * k, 6 * k)
-      cam.lookAt(0, 0.61, 0)
+      const aim = [0.625, 0.598, 0.575, 0.548, 0.738, 0.812][id]
+      cam.position.set(0, aim + (0.77 + reveal * 0.23) * k, 6.56 * k)
+      cam.lookAt(0, aim, 0)
       cam.setViewOffset(
         canvas.clientWidth,
         canvas.clientHeight,
@@ -420,7 +568,7 @@ function run(canvas, state, marker, fleet) {
         canvas.clientWidth,
         canvas.clientHeight,
       )
-      cam.fov = 42 + 4 * reveal
+      cam.fov = 38.5 + 3 * reveal
     } else {
       cam.clearViewOffset()
       const behind = pose.f.clone().multiplyScalar(mobile ? -9 : -7.2)
@@ -432,8 +580,14 @@ function run(canvas, state, marker, fleet) {
         .addScaledVector(frame(curve, distance + 0.012).f, 2)
       look.y += mobile ? 0.46 : 0.88
       cameraSpeed = T.MathUtils.damp(cameraSpeed, velocity, 3, dt)
-      cam.fov = reduced ? 55 : 55 + Math.min(15, cameraSpeed * 0.23) + boost * 8
-      if (mode === 'count' && !reduced) {
+      cam.fov = reduced
+        ? 55
+        : 55 + Math.min(13, cameraSpeed * 0.21) + boost * 12
+      if (!reduced) {
+        cam.position.addScaledVector(pose.right, -chassis[0].roll * 8)
+        cam.position.y -= boost * 0.24
+      }
+      if ((mode === 'count' || (preparing && game.stage === 5)) && !reduced) {
         // Swing above the outside of the lineup, then ease into the chase pose.
         const phase = T.MathUtils.clamp(1 - (start - now) / 3000, 0, 1)
         const sweep = T.MathUtils.smoothstep(phase, 0, 0.92)
@@ -452,8 +606,45 @@ function run(canvas, state, marker, fleet) {
         look.lerp(origin.p.clone().setY(1.1), 1 - settle)
         cam.fov += 9 * (1 - settle)
       }
+      if (replay) {
+        // A continuous dolly around the outside of the car.
+        const sweep = T.MathUtils.smootherstep(phase, 0, 1)
+        cam.position
+          .copy(pos)
+          .addScaledVector(pose.f, (mobile ? 12 : 8.7) * (1 - 1.53 * sweep))
+          .addScaledVector(pose.right, -4.2 - 1.9 * Math.sin(Math.PI * sweep))
+        cam.position.y += 1.32 + 1.05 * sweep
+        cam.fov = mobile ? 81 : 48
+        look.copy(pos)
+        look.y += 0.72
+      } else if (podium) {
+        // Frame the finish straight in the space beside or above the standings.
+        const stacked = cam.aspect <= 1 || canvas.clientWidth < 720
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight
+        cam.position
+          .copy(origin.p)
+          .addScaledVector(origin.f, 16)
+          .addScaledVector(origin.right, 4)
+        cam.position.y += 3.15
+        look.copy(origin.p)
+        look.y += 1.1
+        cam.fov =
+          (2 *
+            Math.atan(11 / (16 * (stacked ? cam.aspect : cam.aspect * 0.58))) *
+            180) /
+          Math.PI
+        cam.setViewOffset(
+          w,
+          h,
+          stacked ? 0 : -Math.min(w * 0.22, 245),
+          stacked ? h * 0.31 : 0,
+          w,
+          h,
+        )
+      }
       cam.lookAt(look)
-      if (canvas.clientWidth > 600 && cam.aspect > 1) {
+      if (!replay && !podium && canvas.clientWidth > 600 && cam.aspect > 1) {
         const h = canvas.clientHeight,
           w = canvas.clientWidth
         cam.setViewOffset(w, h, 0, Math.min(82, h * 0.105), w, h)
@@ -462,6 +653,18 @@ function run(canvas, state, marker, fleet) {
     cam.updateProjectionMatrix()
     if (!garage) race.sky.dome.position.copy(cam.position)
     renderer.render(scene, cam)
+    if (replay && !document.hidden && !gl.isContextLost())
+      game.playback.rendered(now)
+    // Warm both chase and grid views behind the loader. Poll the GPU without blocking input.
+    if (preparing) {
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      if (!fence) {
+        game.stage = -1
+        return
+      }
+      gl.flush()
+      return
+    }
     if (mode === 'count' && marker.current) {
       const label = pos.clone().setY(1.65).project(cam)
       const x = (label.x + 1) * 0.5 * canvas.clientWidth
@@ -474,11 +677,11 @@ function run(canvas, state, marker, fleet) {
         540,
       )
     }
-    raf = requestAnimationFrame(animate)
   }
   animate(last)
   return () => {
     cancelAnimationFrame(raf)
+    cancelBuild()
     display.dispose()
     observer.disconnect()
     disposeTree(scene)

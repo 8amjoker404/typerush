@@ -33,11 +33,17 @@ export function racePlan(course, level, characters, seed = Math.random()) {
       const ms = (characters * 12000) / (steps * [25, 46, 75][level] * speed)
       table.push(table[i] + ms)
     }
-    return table
+    // Time to reach the initial pace at 7-9 m/s². The integral of a
+    // linear speed ramp advances the pace table continuously from rest.
+    const initialSpeed = ((course.length / steps) * 1000) / table[1]
+    const ramp = Math.max(2400, (initialSpeed / [8.8, 7.9, 7.2][j]) * 1000)
+    return { times: table, ramp }
   })
   return (elapsed) =>
-    tables.map((times, j) => {
-      const t = Math.max(0, elapsed - 180 - 90 * j)
+    tables.map(({ times, ramp }, j) => {
+      const moving = Math.max(0, elapsed - 310 - 85 * j)
+      const t =
+        moving < ramp ? (moving * moving) / (2 * ramp) : moving - ramp / 2
       if (t >= times[steps]) return 1 + (t - times[steps]) / times[steps]
       const i = times.findIndex((time) => time > t) - 1
       return (i + (t - times[i]) / (times[i + 1] - times[i])) / steps

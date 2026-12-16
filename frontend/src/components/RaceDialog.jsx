@@ -1,5 +1,5 @@
 import Career from './Career'
-import { rivals } from '../game/rivals'
+import Podium from './Podium'
 import { places, fmt } from '../game/format'
 import Arrow from './Arrow'
 export default function RaceDialog({
@@ -8,6 +8,7 @@ export default function RaceDialog({
   enter,
   buy,
   done,
+  watch,
   dialog,
   rank,
   course,
@@ -20,7 +21,21 @@ export default function RaceDialog({
   scores,
 }) {
   return (
-    <div className="overlay">
+    <div className={done ? 'overlay celebration' : 'overlay'}>
+      {done && rank < 3 && (
+        <div className="confetti" aria-hidden="true">
+          {Array.from({ length: 48 }, (_, j) => (
+            <i
+              key={j}
+              style={{
+                left: ((j * 37) % 100) + '%',
+                animationDelay: (j % 13) * 0.093 + 's',
+                animationDuration: 2 + (j % 7) * 0.21 + 's',
+              }}
+            />
+          ))}
+        </div>
+      )}
       <aside className={dialog === 'Career' ? 'career' : ''}>
         <h3>{done ? places[rank] + ' place' : dialog}</h3>
         {done ? (
@@ -34,18 +49,7 @@ export default function RaceDialog({
             <em>
               +{view.earned} CR · {profile.credits} CR total
             </em>
-            <div className="results">
-              {[
-                ...rivals.map((r, j) => ({ ...r, progress: view.bots[j] })),
-                { name: driver || 'You', style: 'You', progress: 1 },
-              ]
-                .sort((a, b) => b.progress - a.progress)
-                .map((r, i) => (
-                  <p key={i}>
-                    {places[i]} · {r.name} <span>{r.style}</span>
-                  </p>
-                ))}
-            </div>
+            <Podium view={view} driver={driver} />
             {view.first && (
               <small>
                 {event === 8 ? 'Apex champion' : 'Next event unlocked'}
@@ -57,6 +61,7 @@ export default function RaceDialog({
               </button>
             )}
             {view.unsaved && <p>Score could not be saved.</p>}
+            <button onClick={watch}>Watch replay</button>
             <button className="cta" onClick={() => go('count')}>
               Race again <Arrow />
             </button>

@@ -1,3 +1,4 @@
+import { playback } from './game/replay'
 import GarageWeather from './components/GarageWeather'
 import { readCareer, upgrade, reward } from './game/career'
 import { racePlan } from './game/rivals'
@@ -13,12 +14,13 @@ import { useViewport } from './hooks/useViewport'
 import Garage from './pages/Garage'
 import TrackSelect from './pages/TrackSelect'
 import Race from './pages/Race'
-import Logo from './components/Logo'
+import CarLoader from './components/CarLoader'
 import Header from './components/Header'
 import RaceDialog from './components/RaceDialog'
 import './styles/App.css'
 const fresh = () => ({
   mode: 'load',
+  stage: 0,
   target: 0,
   actual: 0,
   speed: 0,
@@ -91,8 +93,9 @@ export default function App() {
       setText(story)
       update({
         ...fresh(),
-        mode,
-        start,
+        mode: 'prepare',
+        start: Infinity,
+        loadingSince: performance.now(),
         circuit: index,
         drive: profile.drive,
         duration: boostDuration + profile.turbo * 400,
@@ -151,9 +154,26 @@ export default function App() {
   useEffect(() => {
     if (menu || done || mode === 'load') return
     let raf,
+      lastStage = -1,
+      readyAt = Infinity,
       last = 0
     function frame(t) {
       const g = game.current
+      if (g.mode === 'finish') return
+      if (g.mode === 'prepare') {
+        if (g.stage !== lastStage) {
+          lastStage = g.stage
+          readyAt =
+            g.stage === 6 ? Math.max(t + 260, g.loadingSince + 950) : Infinity
+          draw({ ...g })
+        }
+        if (t >= readyAt && !document.hidden) {
+          update({ mode: 'count', start: performance.now() + 3000 })
+          return
+        }
+        raf = requestAnimationFrame(frame)
+        return
+      }
       if (g.mode === 'count' || g.mode === 'race') {
         const elapsed = t - g.start
         if (elapsed >= 0) {
@@ -162,6 +182,11 @@ export default function App() {
           g.bots = g.opponents(elapsed)
         } else g.count = Math.ceil(-elapsed / 1000)
       } else if (g.mode === 'coast' && g.actual === 1) {
+        g.mode = matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'finish'
+          : 'replay'
+        g.playback = playback()
+      } else if (g.mode === 'replay' && g.playback.phase >= 1) {
         g.mode = 'finish'
       }
       engine.current?.rev(
@@ -170,7 +195,7 @@ export default function App() {
           : g.speed,
         g.boostUntil > g.ms,
       )
-      if (t - last > 32 || g.mode === 'finish') {
+      if (g.mode !== mode || (mode !== 'replay' && t - last > 32)) {
         draw({ ...g })
         last = t
       }
@@ -182,7 +207,7 @@ export default function App() {
   useEffect(() => {
     if (mode === 'race' || mode === 'count')
       input.current.focus({ preventScroll: true })
-    if (mode === 'finish') input.current.blur()
+    if (['coast', 'finish', 'replay'].includes(mode)) input.current.blur()
     const el = caret.current
     if (el)
       el.parentNode.scrollTop = Math.max(
@@ -193,7 +218,8 @@ export default function App() {
   useEffect(() => {
     function keys(e) {
       if (e.key === 'Escape') {
-        if (dialog) open('')
+        if (mode === 'replay') update({ mode: 'finish' })
+        else if (dialog) open('')
         else if (mode !== 'load') go('garage')
       }
     }
@@ -288,7 +314,7 @@ export default function App() {
       className={
         menu
           ? 'menu'
-          : ['count', 'race', 'coast'].includes(mode)
+          : ['prepare', 'count', 'race', 'coast'].includes(mode)
             ? 'driving'
             : undefined
       }
@@ -324,42 +350,41 @@ export default function App() {
         onChange={type}
       />
       {mode === 'load' ? (
-        <div className="loading">
-          <Logo />
-          <div />
-          {loaded < 0 ? (
-            <button
-              onClick={() => {
-                setLoaded(0)
-                setRetry((n) => n + 1)
-              }}
-            >
-              Retry loading garage
-            </button>
-          ) : (
-            <small>Loading garage · {loaded} / 6</small>
-          )}
+        <CarLoader
+          loaded={loaded}
+          retry={() => {
+            setLoaded(0)
+            setRetry((n) => n + 1)
+          }}
+        />
+      ) : mode === 'prepare' ? (
+        <CarLoader
+          course={course}
+          stage={view.stage}
+          retry={() => go('count')}
+        />
+      ) : mode === 'replay' ? (
+        <div className="replay">
+          <small>● Replay · {course.name}</small>
+          <button onClick={() => update({ mode: 'finish' })}>
+            Skip replay
+          </button>
         </div>
       ) : (
         <>
-          <Header
-            menu={menu}
-            leaders={leaders}
-            driver={driver}
-            open={open}
-            sound={sound}
-            audio={audio}
-            go={go}
-          />
+          {!done && (
+            <Header
+              menu={menu}
+              leaders={leaders}
+              driver={driver}
+              open={open}
+              sound={sound}
+              audio={audio}
+              go={go}
+            />
+          )}
           {menu ? (
             <section key={mode}>
-              <nav>
-                <small className={garage ? 'on' : ''}>01 Garage</small>
-                <hr />
-                <small className={!garage ? 'on' : ''}>02 Track</small>
-                <hr />
-                <small>03 Race</small>
-              </nav>
               {garage ? (
                 <Garage
                   paint={paint}
@@ -379,20 +404,22 @@ export default function App() {
               )}
             </section>
           ) : (
-            <Race
-              paint={paint}
-              view={view}
-              course={course}
-              car={car}
-              marker={marker}
-              input={input}
-              caret={caret}
-              text={text}
-              boosted={boosted}
-              rank={rank}
-              wpm={wpm}
-              accuracy={accuracy}
-            />
+            !done && (
+              <Race
+                paint={paint}
+                view={view}
+                course={course}
+                car={car}
+                marker={marker}
+                input={input}
+                caret={caret}
+                text={text}
+                boosted={boosted}
+                rank={rank}
+                wpm={wpm}
+                accuracy={accuracy}
+              />
+            )
           )}
           {(dialog || done) && (
             <RaceDialog
@@ -400,6 +427,7 @@ export default function App() {
               event={event}
               enter={enter}
               buy={(part) => persist(upgrade(profile, part))}
+              watch={() => update({ mode: 'replay', playback: playback() })}
               done={done}
               dialog={dialog}
               rank={rank}

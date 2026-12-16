@@ -4,7 +4,7 @@ import { finish, weave } from './finish.js'
 import * as T from 'three'
 import { paints } from '../data/colors.js'
 
-// Reflected studio strips and a warm horizon wrap around polished body panels.
+// Broad skylight and a low sunset reflection, with a dark floor for contrast.
 export function studio() {
   const w = 512,
     h = 256,
@@ -13,19 +13,18 @@ export function studio() {
     for (let x = 0; x < w; x++) {
       const a = x / w,
         v = y / h
-      const light =
-        (Math.abs(v - 0.68 - 0.085 * Math.sin(a * 19)) < 0.018 && x % 108 > 10
-          ? 5
-          : 0) +
-        (v > 0.86 && v < 0.89 ? 4 : 0) +
-        (x % 83 < 5 && v > 0.41 && v < 0.72 ? 2 : 0)
-      const sky = v > 0.52 ? 0.5 : 0.05,
-        horizon = Math.exp(-Math.abs(v - 0.49) * 50)
+      const sky = 0.047 + 0.56 * T.MathUtils.smoothstep(v, 0.49, 0.8)
+      const cloud = Math.exp(
+        -((v - 0.65 - 0.047 * Math.cos(a * 12)) ** 2) / 0.0027,
+      )
+      const sunset =
+        Math.exp(-((v - 0.536) ** 2) / 0.0016) *
+        (0.72 + 0.35 * Math.cos(a * 6.28))
       data.set(
         [
-          light + sky * 0.45 + horizon * 1.9,
-          light + sky * 0.7 + horizon * 0.5,
-          light + sky * 1.3 + horizon * 0.38,
+          sky * 0.76 + cloud * 0.95 + sunset * 2.35,
+          sky * 0.84 + cloud * 0.99 + sunset * 1.17,
+          sky + cloud + sunset * 0.55,
           1,
         ],
         (y * w + x) * 4,
@@ -37,9 +36,9 @@ export function studio() {
   return texture
 }
 
-// Pack rubber, machined metal and rotor finishes into one draw per wheel.
-function packWheel(wheel, material) {
-  const pieces = wheel.children.map((part) => {
+// Preserve individual roughness and metalness while batching opaque fittings.
+function packSurfaces(group, material, parts = [...group.children]) {
+  const pieces = parts.map((part) => {
     part.updateMatrix()
     const geo = part.geometry.applyMatrix4(part.matrix)
     geo.deleteAttribute('uv')
@@ -55,8 +54,8 @@ function packWheel(wheel, material) {
     geo.setAttribute('surface', new T.BufferAttribute(surface, 2))
     return geo
   })
-  wheel.clear()
-  wheel.add(new T.Mesh(mergeGeometries(pieces), material))
+  group.remove(...parts)
+  group.add(new T.Mesh(mergeGeometries(pieces), material))
   pieces.forEach((p) => p.dispose())
 }
 
@@ -71,15 +70,15 @@ export function vehicle(id, batch, shell) {
     })
   const { radius, width, axles } = shell.userData
   const paint = finish(shell, paints[id], id)
-  const carbon = metal(0x161922, 0.34),
+  const carbon = metal(0x15171c, 0.53, 0.28),
     rim = metal(
       [0xdfc699, 0x909aab, 0xeeeef1, 0x5c6479, 0xfff9ef, 0xab804e][id],
-      0.24,
-      id === 4 ? 0.38 : 0.92,
+      0.38,
+      id === 4 ? 0.4 : 0.78,
     ),
-    tire = metal(0x070913, 0.82, 0.04)
-  const red = new T.MeshBasicMaterial({ color: 0xff1749 }),
-    white = new T.MeshBasicMaterial({ color: 0xe4ffff })
+    tire = metal(0x171719, 0.94, 0)
+  const red = new T.MeshBasicMaterial({ color: 0xe41921 }),
+    white = new T.MeshBasicMaterial({ color: 0xffefd4 })
   const v = (...p) => new T.Vector3(...p)
   function add(geo, mat, x = 0, y = 0, z = 0, parent = g) {
     const mesh = new T.Mesh(geo, mat)
@@ -133,11 +132,11 @@ export function vehicle(id, batch, shell) {
   const parts = { add, seam, box, carbon, tire, rim, red, white }
   cabin(id, parts)
   const { plateY, tailY, plateZ } = optics(id, parts)
-  const wheelFinish = new T.MeshStandardMaterial({
+  const packedFinish = new T.MeshStandardMaterial({
     vertexColors: true,
     side: T.DoubleSide,
   })
-  wheelFinish.onBeforeCompile = (shader) => {
+  packedFinish.onBeforeCompile = (shader) => {
     shader.vertexShader =
       'attribute vec2 surface; varying vec2 finishParams;\n' +
       shader.vertexShader.replace(
@@ -163,6 +162,26 @@ export function vehicle(id, batch, shell) {
     let built
     for (const z of axles) {
       const scale = radius / 0.407
+      // Recessed dark liners block light leaking through the cut arch.
+      if (id !== 5) {
+        const liner = add(
+          new T.CylinderGeometry(
+            radius * 1.065,
+            radius * 1.065,
+            0.23,
+            32,
+            1,
+            false,
+            0,
+            Math.PI,
+          ),
+          tire,
+          side * (width - 0.231),
+          radius,
+          z,
+        )
+        liner.rotation.set(0, 0, Math.PI / 2)
+      }
       box(
         caliper,
         side * (width - 0.105 * scale + scale * 0.134),
@@ -240,24 +259,29 @@ export function vehicle(id, batch, shell) {
       const spokes = [5, 10, 24, 12, 8, 6][id]
       for (let j = 0; j < spokes; j++) {
         const a = (j * Math.PI * 2) / spokes
-        box(
+        // Taper each forged spoke from a raised hub to the rim seat.
+        const width = [0.069, 0.028, 0.008, 0.022, 0.055, 0.065][id]
+        const spoke = new T.BoxGeometry(0.028, 0.269, width, 1, 3, 1)
+        const pos = spoke.attributes.position
+        for (let i = 0; i < pos.count; i++) {
+          const t = pos.getY(i) / 0.269 + 0.5
+          const sweep =
+            id === 1 || id === 3 ? (j % 2 ? 1 : -1) * 0.024 * t * t : 0
+          pos.setX(
+            i,
+            pos.getX(i) + side * (0.015 * Math.sin(t * Math.PI) - t * 0.008),
+          )
+          pos.setZ(i, pos.getZ(i) * (1.24 - 0.56 * t) + sweep)
+        }
+        spoke.computeVertexNormals()
+        add(
+          spoke,
           rim,
-          side * 0.149,
+          side * 0.151,
           Math.cos(a) * 0.183,
           Math.sin(a) * 0.183,
-          0.029,
-          0.271,
-          id === 2
-            ? 0.009
-            : id === 4
-              ? 0.054
-              : spokes < 7
-                ? 0.073
-                : j % 2
-                  ? 0.018
-                  : 0.034,
           wheel,
-        ).rotation.x = a + (j % 2 ? 0.14 : -0.14)
+        ).rotation.x = a
         for (const r of [0.201, 0.235])
           add(
             new T.CylinderGeometry(0.009, 0.009, 0.004, 6),
@@ -305,10 +329,18 @@ export function vehicle(id, batch, shell) {
         add(sidewall, tire, side * 0.13, 0, 0, wheel).rotation.y =
           (side * Math.PI) / 2
       }
-      packWheel(wheel, wheelFinish)
+      packSurfaces(wheel, packedFinish)
     }
   }
   batch(g, g)
+  packSurfaces(
+    g,
+    packedFinish,
+    g.children.filter(
+      (p) =>
+        p.isMesh && p.material.isMeshStandardMaterial && p.material !== carbon,
+    ),
+  )
   g.add(shell)
   g.userData.tint = paint.userData.tint
   g.userData.radius = radius
@@ -336,6 +368,13 @@ export function vehicle(id, batch, shell) {
       plateZ,
     )
   }
+  // Keep wheel pivots and ground shadows outside the sprung body.
+  const body = new T.Object3D()
+  body.name = 'Suspension'
+  for (const part of [...g.children])
+    if (part === shell || !part.isGroup) body.add(part)
+  g.add(body)
+  g.userData.body = body
   // A soft pool under the chassis and light spill from both rear lenses.
   const falloff = new Uint8Array(64 * 64 * 4)
   for (let i = 0; i < 4096; i++) {
@@ -351,8 +390,28 @@ export function vehicle(id, batch, shell) {
   const map = new T.DataTexture(falloff, 64, 64)
   map.magFilter = T.LinearFilter
   map.needsUpdate = true
+  // Rounded chassis occlusion and four tighter contact patches in one draw.
+  const occlusion = new Uint8Array(96 * 160 * 4)
+  for (let i = 0; i < 96 * 160; i++) {
+    const x = Math.abs((((i % 96) + 0.5) / 96 - 0.5) * 2.96)
+    const z = ((Math.floor(i / 96) + 0.5) / 160 - 0.5) * 5.16
+    const body = 0.73 * Math.exp(-((x / 1.085) ** 6 + (z / 2.28) ** 10))
+    const patch = Math.exp(
+      -(
+        ((x - width + 0.115) / 0.245) ** 2 +
+        (Math.min(...axles.map((a) => Math.abs(z - a))) / 0.34) ** 2
+      ),
+    )
+    occlusion.set(
+      [255, 255, 255, Math.round(255 * (body + (1 - body) * patch))],
+      4 * i,
+    )
+  }
+  const ao = new T.DataTexture(occlusion, 96, 160)
+  ao.magFilter = T.LinearFilter
+  ao.needsUpdate = true
   const shadow = new T.MeshBasicMaterial({
-    map,
+    map: ao,
     color: 0x020211,
     transparent: true,
     opacity: 0.95,
@@ -364,7 +423,7 @@ export function vehicle(id, batch, shell) {
     map,
     color: 0xff162b,
     transparent: true,
-    opacity: 0.43,
+    opacity: 0.13,
     blending: T.AdditiveBlending,
     depthWrite: false,
   })
@@ -376,6 +435,7 @@ export function vehicle(id, batch, shell) {
       x,
       tailY,
       plateZ + 0.036,
+      body,
     )
     add(new T.PlaneGeometry(0.95, 0.86), glow, x, 0.032, 2.15).rotation.x =
       -Math.PI / 2

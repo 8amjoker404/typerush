@@ -25,11 +25,11 @@ export default function Race({
     <>
       {boosted && (
         <div className="rush" aria-hidden="true">
-          {Array.from({ length: 32 }, (_, j) => (
+          {Array.from({ length: 40 }, (_, j) => (
             <div
               key={j}
               style={{
-                '--angle': j * 11.25 + 'deg',
+                '--angle': j * 9 + 'deg',
                 '--offset': -(j % 7) * 0.047 + 's',
               }}
             />
@@ -85,7 +85,7 @@ export default function Race({
           </div>
           <div className="prompt">
             <div className="stats">
-              <small>{boosted ? 'Boost active' : 'Boost'}</small>
+              <small>{boosted ? 'Nitro' : 'Boost'}</small>
               <span>
                 {wpm} WPM {accuracy}%
               </span>
