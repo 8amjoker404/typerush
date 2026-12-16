@@ -1,3 +1,4 @@
+import { scenery } from './scenery'
 import { createWake } from './wake'
 import { weather, beacons } from './weather'
 import { atmosphere } from './atmosphere'
@@ -145,6 +146,7 @@ function terrain(scene, course, index) {
   }
   // Batch the static scenery by material.
   batch(city, scene)
+  scenery(scene, course, index, frame, random)
   return surface
 }
 function disposeTree(root) {

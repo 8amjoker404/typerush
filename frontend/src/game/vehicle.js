@@ -44,7 +44,14 @@ export function vehicle(id, batch) {
       roughness,
       side: T.DoubleSide,
     })
-  const paint = metal(paints[id], 0.175, 0.62)
+  const paint = new T.MeshPhysicalMaterial({
+    color: paints[id],
+    roughness: 0.29,
+    metalness: 0.68,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.115,
+    side: T.DoubleSide,
+  })
   const glass = metal(0x091126, 0.11, 0.84),
     carbon = metal(0x111420, 0.32),
     rim = metal(0xbcc5d2, 0.23, 0.92),
@@ -59,6 +66,33 @@ export function vehicle(id, batch) {
     return mesh
   }
   function box(mat, x, y, z, w, h, d, parent) {
+    if (
+      mat === paint ||
+      mat === red ||
+      mat === white ||
+      (mat === carbon && w > 0.8)
+    ) {
+      // Round the shoulder of each trim piece so highlights follow the edge.
+      const geo = new T.BoxGeometry(w, h, d, 3, 3, 3)
+      const radius = Math.min(w * 0.29, h * 0.29, d * 0.29, 0.045)
+      const bounds = v(w, h, d).multiplyScalar(0.5)
+      const inner = bounds.clone().addScalar(-radius)
+      const min = inner.clone().negate()
+      const { position, normal } = geo.attributes
+      for (let i = 0; i < position.count; i++) {
+        const point = v().fromBufferAttribute(position, i)
+        for (const axis of ['x', 'y', 'z']) {
+          if (Math.abs(point[axis]) < bounds[axis] * 0.8)
+            point[axis] = Math.sign(point[axis]) * inner[axis]
+        }
+        const center = point.clone().clamp(min, inner)
+        const direction = point.sub(center).normalize()
+        center.addScaledVector(direction, radius)
+        position.setXYZ(i, center.x, center.y, center.z)
+        normal.setXYZ(i, direction.x, direction.y, direction.z)
+      }
+      return add(geo, mat, x, y, z, parent)
+    }
     return add(new T.BoxGeometry(w, h, d), mat, x, y, z, parent)
   }
   function seam(mat, r, points) {
@@ -337,7 +371,38 @@ export function vehicle(id, batch) {
           wheel,
         ).rotation.z = Math.PI / 2
       }
-      disc(0.407, 0.252, tire)
+      // Continuous sidewall, radiused shoulders and recessed tread channels.
+      const section = [
+        [0.319, -0.125],
+        [0.372, -0.132],
+        [0.398, -0.118],
+        [0.407, -0.099],
+      ]
+      for (const offset of [-0.067, 0, 0.067])
+        section.push(
+          [0.407, offset - 0.007],
+          [0.397, offset - 0.004],
+          [0.397, offset + 0.004],
+          [0.407, offset + 0.007],
+        )
+      section.push(
+        [0.407, 0.099],
+        [0.398, 0.118],
+        [0.372, 0.132],
+        [0.319, 0.125],
+      )
+      add(
+        new T.LatheGeometry(
+          section.map(([r, x]) => new T.Vector2(r, x)),
+          48,
+        ),
+        tire,
+        0,
+        0,
+        0,
+        wheel,
+      ).rotation.z = Math.PI / 2
+      disc(0.322, 0.23, tire)
       disc(0.334, 0.259, carbon)
       disc(0.26, 0.262, metal(0x50515d))
       for (const r of [0.316, 0.337, 0.388]) {
@@ -352,7 +417,7 @@ export function vehicle(id, batch) {
       }
       box(
         metal(0xd51721),
-        side * (axle + 0.134),
+        side * (Math.abs(wheel.position.x) + (id === 5 ? 0.164 : 0.134)),
         0.425,
         z + 0.18,
         0.015,
@@ -384,18 +449,137 @@ export function vehicle(id, batch) {
       }
       disc(0.085, 0.045, carbon, 0.149)
       disc(0.043, 0.047, rim, 0.15)
+      for (let i = 0; i < 5; i++) {
+        const a = i * Math.PI * 0.4
+        add(
+          new T.CylinderGeometry(0.011, 0.011, 0.016, 6),
+          rim,
+          side * 0.174,
+          Math.cos(a) * 0.063,
+          Math.sin(a) * 0.063,
+          wheel,
+        ).rotation.z = Math.PI / 2
+      }
       batch(wheel, wheel)
     }
   }
+  const plateY = [0.598, 0.493, 0.485, 0.347, 0.639, 0.684][id]
+  const tailY = [0.65, 0.69, 0.597, 0.46, 0.84, 0.854][id]
+  for (const side of [-1, 1]) {
+    if (id !== 1) {
+      const y = id === 5 ? 0.375 : 0.235
+      for (const offset of id === 0 ? [-0.079, 0.079] : [0]) {
+        const x = side * ((id === 3 ? 0.43 : 0.699) + offset)
+        add(
+          new T.CylinderGeometry(0.074, 0.079, 0.18, 24),
+          rim,
+          x,
+          y,
+          2.315,
+        ).rotation.x = Math.PI / 2
+        add(
+          new T.CylinderGeometry(0.059, 0.059, 0.023, 24),
+          tire,
+          x,
+          y,
+          2.401,
+        ).rotation.x = Math.PI / 2
+      }
+      if (id !== 3 && id !== 5)
+        for (let j = 0; j < 3; j++)
+          box(
+            carbon,
+            side * (0.09 + 0.17 * j),
+            0.192,
+            2.244,
+            0.027,
+            0.154,
+            0.315,
+          ).rotation.x = -0.16
+      if (id === 0 || id === 4 || id === 5) {
+        const x = side * (id === 5 ? 1.003 : 0.954)
+        const top = id === 5 ? 1.06 : 0.88
+        seam(tire, 0.007, [
+          [x, top, -0.78],
+          [x, 0.48, -0.76],
+          [x, 0.36, -0.57],
+          [x, 0.36, 0.43],
+          [x * 1.022, 0.51, 0.61],
+          [x * 1.03, top, 0.63],
+        ])
+      }
+    }
+    box(white, side * 0.133, plateY + 0.072, 2.359, 0.047, 0.009, 0.013)
+  }
+  box(carbon, 0, plateY, 2.351, 0.452, 0.147, 0.019)
   batch(g, g)
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 72
+    const c = canvas.getContext('2d')
+    c.fillStyle = '#111523'
+    c.fillRect(0, 0, 256, 72)
+    c.strokeStyle = '#8f99a3'
+    c.lineWidth = 4
+    c.strokeRect(2, 2, 252, 68)
+    c.font = 'italic 900 42px sans-serif'
+    c.fillStyle = '#f5f8ff'
+    c.textAlign = 'center'
+    c.fillText('RUSH 0' + (id + 1), 128, 51)
+    const map = new T.CanvasTexture(canvas)
+    map.colorSpace = T.SRGBColorSpace
+    add(
+      new T.PlaneGeometry(0.421, 0.118),
+      new T.MeshBasicMaterial({ map }),
+      0,
+      plateY,
+      2.363,
+    )
+  }
+  // A soft pool under the chassis and light spill from both rear lenses.
+  const falloff = new Uint8Array(64 * 64 * 4)
+  for (let i = 0; i < 4096; i++) {
+    const d = Math.hypot(
+      ((i % 64) - 31.5) / 32,
+      (Math.floor(i / 64) - 31.5) / 32,
+    )
+    falloff.set(
+      [255, 255, 255, Math.round(255 * Math.max(0, 1 - d * d) ** 2)],
+      i * 4,
+    )
+  }
+  const map = new T.DataTexture(falloff, 64, 64)
+  map.magFilter = T.LinearFilter
+  map.needsUpdate = true
   const shadow = new T.MeshBasicMaterial({
+    map,
     color: 0x020211,
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.95,
     depthWrite: false,
   })
-  const contact = add(new T.CircleGeometry(1, 40), shadow, 0, 0.022, 0)
-  contact.scale.set(1.26, 2.57, 1)
-  contact.rotation.x = -Math.PI / 2
+  add(new T.PlaneGeometry(2.96, 5.16), shadow, 0, 0.024, 0).rotation.x =
+    -Math.PI / 2
+  const glow = new T.MeshBasicMaterial({
+    map,
+    color: 0xff162b,
+    transparent: true,
+    opacity: 0.43,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+  })
+  for (const side of [-1, 1]) {
+    const x = side * [0.61, 0.65, 0.64, 0.81, 0.79, 0.88][id]
+    add(
+      new T.PlaneGeometry(id >= 4 ? 0.46 : 0.89, id >= 4 ? 0.7 : 0.37),
+      glow,
+      x,
+      tailY,
+      2.39,
+    )
+    add(new T.PlaneGeometry(0.95, 0.86), glow, x, 0.032, 2.15).rotation.x =
+      -Math.PI / 2
+  }
   return g
 }
