@@ -84,7 +84,7 @@ export default function App() {
   }
   function go(mode, series = event) {
     open('')
-    engine.current?.rev()
+    engine.current?.rev(0, false, car)
     const start = performance.now() + 3000
     if (mode === 'count') {
       const index = series === null ? track : series % 3
@@ -121,12 +121,16 @@ export default function App() {
         setLoaded,
         () => update({ mode: 'garage' }),
         () => setLoaded(-1),
+        engine,
       ),
     [retry],
   )
   useEffect(() => {
     game.current.zone = garage ? 0 : track
   }, [garage, track])
+  useEffect(() => {
+    if (done) engine.current?.rev(0, false, car)
+  }, [done, car])
   useEffect(() => {
     if (!engine.current) return
     const launch = mode === 'race' && game.current.ms < 250
@@ -189,12 +193,16 @@ export default function App() {
       } else if (g.mode === 'replay' && g.playback.phase >= 1) {
         g.mode = 'finish'
       }
-      engine.current?.rev(
-        g.mode === 'count'
-          ? 3 + 9 * Math.sin((Math.PI * (t - g.start)) / 1000) ** 2
-          : g.speed,
-        g.boostUntil > g.ms,
-      )
+      if (g.mode !== 'replay')
+        engine.current?.rev(
+          g.mode === 'count'
+            ? 3 + 9 * Math.sin((Math.PI * (t - g.start)) / 1000) ** 2
+            : g.speed,
+          g.mode === 'race' && g.boostUntil > g.ms,
+          g.car,
+          g.circuit,
+          g.actual,
+        )
       if (g.mode !== mode || (mode !== 'replay' && t - last > 32)) {
         draw({ ...g })
         last = t
@@ -284,6 +292,7 @@ export default function App() {
       engine.current = null
     } else {
       engine.current = createEngine()
+      engine.current.rev(0, false, car)
     }
     toggle(!sound)
     if (!menu) input.current.focus()
@@ -305,6 +314,7 @@ export default function App() {
     setPaint(game.current.paint)
     game.current.car = j
     localStorage.car = j
+    engine.current?.rev(0, false, j)
     pick(j)
   }
   return (

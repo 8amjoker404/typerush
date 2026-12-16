@@ -1,3 +1,4 @@
+import { crossings } from './landmarks.js'
 import * as T from 'three'
 
 // One facade atlas for the district. Dark floors break up the window grid.
@@ -26,6 +27,8 @@ export function scenery(parent, course, zone, frame, random) {
   const samples = Array.from({ length: 360 }, (_, i) =>
     frame(course.curve, i / 360),
   )
+  const spans = crossings(zone).map((u) => frame(course.curve, u))
+  if (zone) shoulders(parent, samples, zone)
   const groups = new Map()
   const model = new T.Object3D()
   function place(kind, x, y, z, w, h, d, tint, yaw = 0) {
@@ -45,6 +48,16 @@ export function scenery(parent, course, zone, frame, random) {
         if (far && i % 4) continue
         const offset = far ? 35 + random() * 30 : 12 + random() * 8
         const { x, z } = p.clone().addScaledVector(right, side * offset)
+        if (zone === 2 && far && i < 38) continue
+        // Keep the metro and cable runs clear of intersecting facades and trees.
+        if (
+          zone !== 2 &&
+          spans.some(
+            ({ p, f }) =>
+              Math.abs((x - p.x) * f.x + (z - p.z) * f.z) < (far ? 11 : 6),
+          )
+        )
+          continue
         // Protect adjacent straights and the inside of tight hairpins.
         const clear = (radius) =>
           samples.every(
@@ -240,4 +253,55 @@ function stone(random) {
   geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   geometry.computeVertexNormals()
   return geometry
+}
+
+// A continuous bank joins the roadside props to the ground between bridges.
+function shoulders(parent, samples, zone) {
+  const vertices = [],
+    colors = [],
+    indices = []
+  const base = new T.Color(zone === 1 ? 0xc1d6e0 : 0xbc6739)
+  for (const side of [-1, 1]) {
+    const start = vertices.length / 3
+    for (let i = 0; i < samples.length; i++) {
+      const { p, right } = samples[i]
+      const cut = Math.max(
+        0,
+        1 - Math.min(Math.abs(i - 75), Math.abs(i - 295)) / 21,
+      )
+      for (let j = 0; j < 5; j++) {
+        const width = [8.9, 11, 15, 22, 31][j]
+        const rise = Math.sin(i * 0.23 + side) * 1.4 + Math.cos(i * 0.41) * 0.45
+        const height =
+          [-0.42, -0.55, -1.2 + rise * 0.4, -0.7 + rise, -12][j] -
+          cut * cut * 14
+        vertices.push(
+          p.x + right.x * side * width,
+          p.y + height,
+          p.z + right.z * side * width,
+        )
+        const tint = base
+          .clone()
+          .multiplyScalar(
+            [0.26, 0.68, 0.87, 0.64, 0.34][j] * (1 + 0.1 * Math.sin(i * 1.8)),
+          )
+        colors.push(tint.r, tint.g, tint.b)
+        if (j === 4) continue
+        const a = start + i * 5 + j,
+          b = start + ((i + 1) % samples.length) * 5 + j
+        indices.push(a, b, a + 1, b, b + 1, a + 1)
+      }
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  parent.add(
+    new T.Mesh(
+      geo,
+      new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }),
+    ),
+  )
 }

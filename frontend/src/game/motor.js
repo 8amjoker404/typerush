@@ -1,3 +1,4 @@
+import { landmarks } from './landmarks.js'
 import { settle, suspension, racingLine } from './handling.js'
 import { finishField, finishTape } from './replay.js'
 import { scenery } from './scenery'
@@ -180,7 +181,8 @@ function* buildCircuit(root, index, reduced) {
   const sky = atmosphere(root, index, asphalt, pavement, course, reduced)
   const wake = createWake(root, index, reduced)
   const lamps = beacons(root, course, frame, reduced)
-  return { root, index, sky, wake, lamps }
+  const traffic = landmarks(root, course, index, frame, reduced)
+  return { root, index, sky, wake, lamps, traffic }
 }
 
 export function createWorld(
@@ -190,6 +192,7 @@ export function createWorld(
   onProgress,
   onReady,
   onFailure,
+  engine,
 ) {
   const controller = new AbortController()
   let shutdown
@@ -199,7 +202,7 @@ export function createWorld(
         fleet.forEach(disposeTree)
         return
       }
-      shutdown = run(canvas, state, marker, fleet)
+      shutdown = run(canvas, state, marker, fleet, engine)
       onReady()
     })
     .catch((error) => {
@@ -213,7 +216,7 @@ export function createWorld(
     shutdown?.()
   }
 }
-function run(canvas, state, marker, fleet) {
+function run(canvas, state, marker, fleet, engine) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
   const maxRatio = Math.min(devicePixelRatio, 1.4)
   renderer.setPixelRatio(maxRatio)
@@ -444,6 +447,7 @@ function run(canvas, state, marker, fleet) {
       velocity = snapshot.speed
       boost = snapshot.boost
       bots = snapshot.bots
+      engine.current?.rev(velocity, boost > 0.45, id, index, distance)
     } else {
       const motion = advance(
         distance,
@@ -519,6 +523,7 @@ function run(canvas, state, marker, fleet) {
     particles(now, garage, distance, index)
     if (!garage) {
       race.lamps(now)
+      race.traffic(now, start)
       race.wake(
         cars,
         Math.min(0.05, dt),
