@@ -10,6 +10,7 @@ import { courses } from './data/courses'
 import { nextStory } from './data/stories'
 import { createWorld } from './game/motor'
 import { getScores, saveScore } from './game/scores'
+import { readSession, writeSession } from './game/session'
 import { useViewport } from './hooks/useViewport'
 import Garage from './pages/Garage'
 import TrackSelect from './pages/TrackSelect'
@@ -38,19 +39,21 @@ function readPaint(id) {
   const value = Number(localStorage.getItem('typerush.paint.' + id) ?? id)
   return Number.isInteger(value) && value >= 0 && value < 6 ? value : id
 }
-export default function App() {
-  const [car, pick] = useState(Number(localStorage.car || 1)),
-    [track, select] = useState(0),
-    [level, setLevel] = useState(1)
-  const [paint, setPaint] = useState(() => readPaint(car))
+function Game() {
+  const [saved] = useState(readSession)
+  const checkpoint = useRef(saved)
+  const [car, pick] = useState(saved?.car ?? Number(localStorage.car || 1)),
+    [track, select] = useState(saved?.track ?? 0),
+    [level, setLevel] = useState(saved?.level ?? 1)
+  const [paint, setPaint] = useState(() => saved?.paint ?? readPaint(car))
   const [loaded, setLoaded] = useState(0)
   const [retry, setRetry] = useState(0)
-  const [driver, name] = useState(localStorage.driver || 'Rookie'),
-    [dialog, open] = useState(''),
+  const [driver, name] = useState(saved?.driver ?? localStorage.driver ?? 'Rookie'),
+    [dialog, open] = useState(saved?.dialog ?? ''),
     [scores, list] = useState(null),
     [sound, toggle] = useState(false)
   const [profile, setProfile] = useState(readCareer)
-  const [event, setEvent] = useState(null)
+  const [event, setEvent] = useState(saved?.event ?? null)
   function persist(next) {
     localStorage.setItem('typerush.career', JSON.stringify(next))
     setProfile(next)
@@ -119,7 +122,50 @@ export default function App() {
         game,
         marker,
         setLoaded,
-        () => update({ mode: 'garage' }),
+        () => {
+          const session = checkpoint.current
+          if (!session) return update({ mode: 'garage' })
+
+          const text = session.text || ''
+          const resumeRace = session.mode === 'race'
+          const resumeFinish = ['coast', 'replay', 'finish'].includes(
+            session.mode,
+          )
+          const mode = resumeRace
+            ? 'race'
+            : resumeFinish
+              ? 'finish'
+              : ['prepare', 'count'].includes(session.mode)
+                ? 'count'
+                : session.mode
+          const difficulty = session.event === null ? level : Math.floor(session.event / 3)
+          setText(text)
+          update({
+            ...fresh(),
+            mode,
+            start: resumeRace
+              ? performance.now() - session.ms
+              : performance.now() + 3000,
+            count: 3,
+            i: session.i || 0,
+            errors: session.errors || 0,
+            bad: false,
+            streak: session.streak || 0,
+            target: session.target || 0,
+            actual: session.actual || 0,
+            ms: session.ms || 0,
+            bots: session.bots || [0, 0, 0],
+            boostUntil: session.boostUntil || 0,
+            circuit: track,
+            drive: profile.drive,
+            duration: boostDuration + profile.turbo * 400,
+            opponents: racePlan(courses[track], difficulty, text.length),
+            earned: session.earned || 0,
+            first: session.first || false,
+            unsaved: false,
+          })
+          checkpoint.current = null
+        },
         () => setLoaded(-1),
         engine,
       ),
@@ -128,6 +174,30 @@ export default function App() {
   useEffect(() => {
     game.current.zone = garage ? 0 : track
   }, [garage, track])
+  useEffect(() => {
+    if (mode === 'load') return
+    writeSession({
+      mode,
+      track,
+      level,
+      car,
+      paint,
+      driver,
+      event,
+      dialog: ['Career', 'Driver'].includes(dialog) ? dialog : '',
+      text,
+      i: game.current.i,
+      errors: game.current.errors,
+      ms: game.current.ms,
+      actual: game.current.actual,
+      target: game.current.target,
+      bots: game.current.bots,
+      streak: game.current.streak,
+      boostUntil: game.current.boostUntil,
+      earned: game.current.earned,
+      first: game.current.first,
+    })
+  }, [mode, track, level, car, paint, driver, event, dialog, text, view.i, view.errors])
   useEffect(() => {
     if (done) engine.current?.rev(0, false, car)
   }, [done, car])
@@ -459,4 +529,23 @@ export default function App() {
       )}
     </main>
   )
+}
+
+function NotFound() {
+  return (
+    <main className="not-found">
+      <div className="not-found-content">
+        <small>404 · Off track</small>
+        <h1>Wrong turn</h1>
+        <p>This route does not lead anywhere.</p>
+        <a className="cta" href="/">
+          Return to garage
+        </a>
+      </div>
+    </main>
+  )
+}
+
+export default function App() {
+  return window.location.pathname === '/' ? <Game /> : <NotFound />
 }

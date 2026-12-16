@@ -835,6 +835,37 @@ footer[data-boost='true'] .speed b {
 .menu {
   background: #10101a url(/bay.png) center / cover;
 }
+.not-found {
+  display: grid;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top, 0px)) 20px
+    max(24px, env(safe-area-inset-bottom, 0px));
+  background: #10101a url(/bay.png) center / cover;
+  text-align: center;
+}
+.not-found-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  width: min(440px, 100%);
+}
+.not-found-content small {
+  color: var(--lime);
+}
+.not-found-content h1 {
+  margin: 0;
+  font-size: clamp(42px, 9vw, 72px);
+}
+.not-found-content p {
+  color: #d8d8eb;
+}
+.not-found-content .cta {
+  width: min(300px, 100%);
+  margin: 8px 0 0;
+  text-decoration: none;
+}
 .menu:before {
   background:
     linear-gradient(90deg, #060817ad, transparent 51%),
