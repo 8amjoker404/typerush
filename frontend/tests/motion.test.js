@@ -48,12 +48,12 @@ test('mistake braking is gradual and leaves the car rolling', () => {
   let car = { distance: 0.5, velocity: 35 }
   car = advance(car.distance, car.velocity, 0.5, 1000, 0.1, 0, 0, 1)
   assert.ok(car.velocity < 35)
-  assert.ok(car.velocity > 30)
+  assert.ok(car.velocity > 33)
 
   for (let i = 0; i < 60; i++) {
     car = advance(car.distance, car.velocity, 0.5, 1000, 1 / 60)
   }
-  assert.ok(car.velocity > 20)
+  assert.ok(car.velocity > 30)
   assert.ok(car.velocity < 35)
 })
 

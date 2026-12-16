@@ -12,11 +12,11 @@ export function advance(
 ) {
   const finish = target === 1
   const response = 2.15 * (1 + 0.08 * drive) + 1.85 * boost
-  const limit = 110 + 26 * boost - 18 * mistake
+  const limit = 110 + 26 * boost - 6 * mistake
   const thrust =
     (30 + drive * 3) *
     (1 + 1.5 * boost) *
-    (1 - 0.58 * mistake)
+    (1 - 0.22 * mistake)
   let gap = Math.max(0, (target - distance) * length)
   // Small substeps keep acceleration limits stable across frame rates.
   while (dt > 1e-9) {
@@ -25,8 +25,8 @@ export function advance(
 
     if (gap <= 1e-9) {
       // Rolling resistance preserves momentum after the last typed character.
-      const drag = 2.2 + velocity * 0.018 + velocity * velocity * 0.00018
-      const brake = 7.5 * mistake
+      const drag = 0.72 + velocity * 0.006 + velocity * velocity * 0.00005
+      const brake = 2.2 * mistake
       velocity = Math.max(0, velocity - (drag + brake) * step)
       continue
     }
@@ -41,7 +41,7 @@ export function advance(
       velocity + thrust * step,
       (velocity + frequency * slope * step) * decay,
     )
-    next = Math.max(0, next - 5.5 * mistake * step)
+    next = Math.max(0, next - 1.8 * mistake * step)
     const travel = (velocity + next) * 0.5 * step
     if (travel >= gap) {
       distance = target
