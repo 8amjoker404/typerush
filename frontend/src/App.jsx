@@ -73,6 +73,7 @@ function Game() {
   const [view, draw] = useState(fresh)
   const course = courses[track]
   const [text, setText] = useState('')
+  const profileRef = useRef(profile)
   const { mode, i, errors, ms, actual, bots } = view
   const menu = mode === 'garage' || mode === 'map',
     done = mode === 'finish',
@@ -115,6 +116,9 @@ function Game() {
     }
   }
   useViewport()
+  useEffect(() => {
+    profileRef.current = profile
+  }, [profile])
   useEffect(
     () =>
       createWorld(
@@ -127,25 +131,28 @@ function Game() {
           if (!session) return update({ mode: 'garage' })
 
           const text = session.text || ''
-          const resumeRace = session.mode === 'race'
-          const resumeFinish = ['coast', 'replay', 'finish'].includes(
-            session.mode,
-          )
-          const mode = resumeRace
-            ? 'race'
-            : resumeFinish
-              ? 'finish'
-              : ['prepare', 'count'].includes(session.mode)
-                ? 'count'
-                : session.mode
-          const difficulty = session.event === null ? level : Math.floor(session.event / 3)
+          const resumeRace =
+            session.mode === 'race' ||
+            (session.mode === 'prepare' && session.resumeRace)
+          const resumeFinish =
+            ['coast', 'replay', 'finish'].includes(session.mode) ||
+            (session.mode === 'prepare' && session.resumeFinish)
+          const preparing =
+            resumeRace ||
+            resumeFinish ||
+            ['prepare', 'count'].includes(session.mode)
+          const mode = preparing ? 'prepare' : session.mode
+          const difficulty =
+            session.event === null
+              ? session.level
+              : Math.floor(session.event / 3)
+          const currentProfile = profileRef.current
           setText(text)
           update({
             ...fresh(),
             mode,
-            start: resumeRace
-              ? performance.now() - session.ms
-              : performance.now() + 3000,
+            start: preparing ? Infinity : performance.now() + 3000,
+            loadingSince: performance.now(),
             count: 3,
             i: session.i || 0,
             errors: session.errors || 0,
@@ -154,12 +161,18 @@ function Game() {
             target: session.target || 0,
             actual: session.actual || 0,
             ms: session.ms || 0,
+            speed: session.speed || 0,
             bots: session.bots || [0, 0, 0],
             boostUntil: session.boostUntil || 0,
-            circuit: track,
-            drive: profile.drive,
-            duration: boostDuration + profile.turbo * 400,
-            opponents: racePlan(courses[track], difficulty, text.length),
+            circuit: session.track,
+            drive: currentProfile.drive,
+            duration: boostDuration + currentProfile.turbo * 400,
+            opponents: racePlan(courses[session.track], difficulty, text.length),
+            resumeRace,
+            resumeElapsed: resumeRace ? session.ms : 0,
+            resumeFrom: resumeRace ? session.actual : undefined,
+            resumeSpeed: resumeRace ? session.speed : undefined,
+            resumeFinish,
             earned: session.earned || 0,
             first: session.first || false,
             unsaved: false,
@@ -190,12 +203,15 @@ function Game() {
       errors: game.current.errors,
       ms: game.current.ms,
       actual: game.current.actual,
+      speed: game.current.speed,
       target: game.current.target,
       bots: game.current.bots,
       streak: game.current.streak,
       boostUntil: game.current.boostUntil,
       earned: game.current.earned,
       first: game.current.first,
+      resumeRace: game.current.resumeRace,
+      resumeFinish: game.current.resumeFinish,
     })
   }, [mode, track, level, car, paint, driver, event, dialog, text, view.i, view.errors])
   useEffect(() => {
@@ -242,7 +258,16 @@ function Game() {
           draw({ ...g })
         }
         if (t >= readyAt && !document.hidden) {
-          update({ mode: 'count', start: performance.now() + 3000 })
+          if (g.resumeRace) {
+            update({
+              mode: 'race',
+              start: performance.now() - g.resumeElapsed,
+              resumeRace: false,
+              resumeElapsed: 0,
+            })
+          } else if (g.resumeFinish) {
+            update({ mode: 'finish', resumeFinish: false })
+          } else update({ mode: 'count', start: performance.now() + 3000 })
           return
         }
         raf = requestAnimationFrame(frame)

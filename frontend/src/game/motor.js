@@ -422,6 +422,12 @@ function run(canvas, state, marker, fleet, engine) {
       }
       game.stage = game.stage < 4 ? 4 : 5
     }
+    if (!preparing && game.resumeFrom !== undefined) {
+      distance = game.resumeFrom
+      velocity = game.resumeSpeed || 0
+      game.resumeFrom = undefined
+      game.resumeSpeed = undefined
+    }
     if (race) race.root.visible = !garage
     sun.color.setHex(garage ? [0xffbf8b, 0xd5edff, 0xffbc82][index] : 0xffedd3)
     scene.fog.density = garage ? 0 : 0.0068
